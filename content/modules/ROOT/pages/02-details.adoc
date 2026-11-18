@@ -1,0 +1,51 @@
+= Access and lab details
+
+Use the access links and credentials in your service details.
+
+[cols="1,2",options="header"]
+|===
+|Setting |Assigned value
+|Application namespace |`{app_namespace}`
+|Edge namespace |`{edge_namespace}`
+|Login |OpenShift identity and password from your service details
+|Automation |AAP console link and credentials from your service details
+|===
+
+Use direct links when supplied here or in your service details. If dashboard links are absent, locate their Routes in step 3 below.
+
+ifdef::openshift_console_url[]
+* link:{openshift_console_url}[OpenShift console^]
+endif::[]
+ifdef::network_dashboard_url[]
+* link:{network_dashboard_url}[Network dashboard^]
+endif::[]
+ifdef::ran_dashboard_url[]
+* link:{ran_dashboard_url}[RAN dashboard^]
+endif::[]
+ifdef::aap_console_url[]
+* link:{aap_console_url}[AAP console^]
+endif::[]
+
+== Exercise: Sign in and locate the dashboards
+
+. Open *OpenShift Console* in the Showroom right pane, or use the console link in your service details.
+. Sign in with your assigned OpenShift identity and select `{app_namespace}`. If *All Projects* reports restricted access, select your assigned project and retry.
+. Open the Network and RAN dashboard links in separate browser tabs. If links are unavailable, use the Administrator perspective's *Networking → Routes*: open `hub-frontend` for Network and `hub-ran-frontend` for RAN.
+. Complete OpenShift authentication for both dashboards.
+. Open the AAP console from your service details and sign in with the supplied credentials. Keep it available to inspect automation jobs.
+. Keep the OpenShift console available for pod logs and workload checks.
+
+The dashboards include *Network* and *Telco ORAN* navigation.
+If a link points to an unavailable hostname, use your assigned route rather than constructing a URL from a sample domain.
+
+=== Verify
+
+* Both authenticated dashboards load.
+* You can sign in to the AAP console.
+
+=== Troubleshooting
+
+An authentication loop, forbidden response in your own project, or inaccessible route is an access/deployment issue.
+Record the URL, namespace, and error before triggering incidents.
+
+Continue to xref:03-environment.adoc[Module 1: Explore the applications and check readiness].
