@@ -3,38 +3,35 @@
 
 Locate the controls and check dependencies before triggering an incident.
 
-== Exercise 1: Check the dashboards and predictors
+== Exercise 1: Check the dashboards
 
-. In the *Network dashboard*, locate *Demo Mode* and *Incident Timeline*. Open the *Integration Status Matrix* and check Kubernetes, Kafka, AAP, and ServiceNow. Ask *NOC Chat*: `MCP health status across all integrations`.
+. In the *Network dashboard*, locate *Demo Mode* and *Incident Timeline*. Open the *Integration Status Matrix* and check the Kubernetes (MCP OpenShift), Kafka, AAP, and ServiceNow entries. Ask *NOC Chat*: `MCP health status across all integrations`. If an answer says a playbook ran or repaired something, remember that automation here is simulated.
 +
-.Example Integration Status Matrix.
+.Example Integration Status Matrix from another environment. Your entries and counts can differ.
 image::network-integration-matrix.png[Network Integration Status Matrix showing integration status and HTTP responses,link=self,window=blank]
 +
-. In the *RAN dashboard*, locate *Demo Mode*, *Anomaly List*, and *Recent Anomalies*. Check for dependency warnings.
-. In the OpenShift console, select `{app_namespace}` and open *Workloads → Pods*. Check that the dashboard, Network agent, and RAN workflow containers are ready.
-. Use console resource search to find *InferenceServices* (`serving.kserve.io/v1beta1`). Open `ran-ml-service` and `ran-rca-ml-service` and confirm that each has a `Ready` condition of `True`.
+. In the OpenShift console, select `{app_namespace}` and open *Workloads → Pods*. Check that the dashboard, Network agent, `aap-mock`, and `servicenow-mock` pods are ready.
+. If your environment includes RAN, open the *RAN dashboard*, locate *Demo Mode*, *Anomaly List*, and *Recent Anomalies*, and check for dependency warnings. The RAN workflow pods must also be ready.
 . If a required dependency is unavailable, record the error and ask the facilitator to resolve it before continuing.
 
 [NOTE]
 ====
-The LokiStack integration is not used in these exercises. A `Partial data` warning naming that dependency alone does not prevent you from continuing.
+LokiStack is not installed in this environment. A LokiStack entry that is down, or a `Partial data` warning naming only that dependency, does not prevent you from continuing.
 ====
 
 === Verify
 
 * You can locate the scenario controls, and required integrations are available.
-* Workflow containers and both predictors are ready.
+* The workflow pods are ready.
 
-== Exercise 2: Locate automation and its targets
+== Exercise 2: Locate the evidence sources
 
-. In `{edge_namespace}`, find *Workloads → Deployments → edge-nginx*. Under *Workloads → ConfigMaps*, locate `adnr-ran-state`, which records RAN simulator actions.
-. In the *AAP console*, locate the templates for `restart-nginx`, `scale-up-workers`, `ran-cell-recovery`, and `ran-load-balance`. Their names can include an environment-specific prefix.
-. Open a template and locate its job history. Later, use each dashboard's job ID to find the matching execution.
-
-Do not launch a job manually. The exercises trigger automation through the incident workflows.
+. In `{edge_namespace}`, find *Workloads → Deployments → edge-nginx*. This is the example workload that Network incidents refer to.
+. In `{app_namespace}`, open the logs of the `agent-service` pod. You will follow each Network decision here.
+. Open the logs of the `aap-mock` pod. The simulated controller writes a `Launched job` line for each automation request.
 
 === Verify
 
-* You can find the edge deployment, RAN simulator state, and AAP templates and job history.
+* You can find the edge deployment, the agent logs, and the simulated AAP logs.
 
 Continue to xref:05-network-crashloop.adoc[Module 2: Follow the Network happy path].

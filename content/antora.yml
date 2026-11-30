@@ -7,8 +7,7 @@ asciidoc:
   attributes:
     experimental: true
     page-pagination: ''
-    lab-duration: 90 minutes
-    app_namespace: TENANT_APPLICATION_NAMESPACE
-    edge_namespace: TENANT_EDGE_NAMESPACE
-    # Provisioning injects the assigned values and optional dashboard URLs.
-    # See docs/authoring-and-validation.adoc for the proposed runtime contract.
+    lab-duration: 75 minutes
+    # Fixed names used by the RHDP deployment (deploy/rhdp/values.yaml).
+    app_namespace: hub
+    edge_namespace: dark-noc-edge

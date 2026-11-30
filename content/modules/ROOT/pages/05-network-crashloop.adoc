@@ -2,7 +2,7 @@
 :toc: macro
 :toclevels: 1
 
-You are the on-call engineer reviewing a proposed response to a stalled nginx worker. Follow one incident from its demo alert to an Ansible Automation Platform (AAP) job. The intended happy path selects an existing restart playbook and restarts the lab's nginx deployment.
+You are the on-call engineer reviewing a proposed response to a stalled nginx worker. Follow one incident from its demo alert to an Ansible Automation Platform (AAP) job. The intended happy path selects the existing restart template and launches it. In this environment, AAP is simulated, so nginx is not restarted.
 
 Estimated time: 15 minutes.
 
@@ -35,19 +35,18 @@ flowchart TB
   audit --> dashboard["Show outcome in<br/>Network dashboard"]
 ....
 
-Generated playbooks are stored in Gitea and synchronized with the AAP project before execution.
-ServiceNow tickets use the lab's mock integration.
+The diagram shows the full workflow. Here, AAP and ServiceNow are mocks and the Lightspeed branch is not enabled.
 
 == Conventions for the Network exercises
 
-* Demo buttons publish controlled alerts; they do not create the reported pod failure. AAP jobs make real changes to the lab workloads.
+* Demo buttons publish controlled alerts; they do not create the reported pod failure. AAP jobs are simulated and do not change workloads.
 * Use your own incident ID and input topic/offset to follow each run. The audit offset belongs to the output topic and can differ.
 * Examples are shortened. IDs, model decisions, and outcomes can vary; record the actual result and any unavailable evidence.
 * Trigger each scenario once and wait for its outcome before starting another. If no card appears, revisit xref:03-environment.adoc[application readiness].
 
 == Exercise 1: Trigger and identify an incident
 
-The alert describes a stalled nginx worker. The intended response uses `restart-nginx` to roll out `edge-nginx`.
+The alert describes a stalled nginx worker. The intended response selects `restart-nginx` for `edge-nginx`.
 
 . Open the *Network dashboard* and locate *Demo Mode*.
 . Click *Trigger CrashLoop Demo* once. Record the returned *Incident ID*, *Topic*, *Offset*, *Target*, and *Event* before triggering another scenario.
@@ -58,7 +57,7 @@ image::network-crashloop-trigger.png[CrashLoop demo trigger result with incident
 . Read the event and note the reported condition and proposed restart.
 . In *Incident Timeline*, click *Expand*. Wait for the card with your incident ID. Record its stage, summary, *AAP Job*, and *SNOW* values. Processing and dashboard refresh are asynchronous.
 
-.Example completed CrashLoop incident. Its AAP job ID identifies the execution to inspect.
+.Example completed CrashLoop incident from a run with real AAP. Your job output is simulated and much shorter.
 image::network-crashloop-timeline.png[CrashLoop incident timeline showing incident ID status and AAP job ID,link=self,window=blank]
 
 [IMPORTANT]
@@ -72,7 +71,7 @@ The timeline shows completed audit records, rather than a live sequence of every
 * A matching incident card appears, or you have recorded that it is still missing and investigated the dependency health.
 * You have captured the actual outcome, including any escalation.
 
-== Exercise 2: Follow the decision and restart
+== Exercise 2: Follow the decision and job
 
 . Open the *OpenShift Console*. In the application namespace identified in your lab details, open *Workloads → Pods*, select the `agent-service` pod, and open *Logs*.
 . Find the workflow invocation with the topic and offset you recorded. Locate the completion message containing your incident ID. Inspect the investigation entries between them. Log detail depends on the deployed log level; record missing details as unavailable.
@@ -104,18 +103,18 @@ Audit record published incident_id=928ab50e-c6c7-4490-95e8-36b5f3098fbd decision
 +
 The audit record links the decision to the incident card.
 +
-. Return to the matching timeline card. Compare its summary and artifacts with the available logs. If a job ran, record its ID and result. A successful path can display *Auto-Remediated* or *Remediated*, depending on whether a ticket was also recorded.
-. If a job ran, find its ID in the *AAP console* and inspect its template, target variables, status, and output. For a restart, confirm that it targets `edge-nginx` in `{edge_namespace}`. If no job ran, record the outcome and continue to the next module.
-. After a restart job, open *Workloads → Deployments → edge-nginx* in `{edge_namespace}`. Compare its rollout and pod readiness with the job output.
+. Return to the matching timeline card. Compare its summary and artifacts with the available logs. If a job was launched, record its ID and result. A successful path can display *Auto-Remediated* or *Remediated*, depending on whether a ticket was also recorded.
+. If a job ID is present, open the `aap-mock` pod *Logs* and find the matching `Launched job` line. Check that it names `restart-nginx`. If no job was launched, record the outcome and continue to the next module.
+. Open *Workloads → Deployments → edge-nginx* in `{edge_namespace}`. The simulated job does not start a new rollout.
 
 === Verify
 
 * You can connect the incident ID and offset to an audit outcome.
 * You can explain why a template match is checked before execution.
-* For a successful restart, the matching AAP job completes and the target deployment has a new rollout with ready pods.
+* You can explain what a real AAP job would need to show before you call the workload recovered.
 
 === Troubleshooting
 
-If no card appears, check Kafka and agent health using xref:03-environment.adoc[application readiness]. If the guard rejects the restart, inspect the outcome and ticket instead of assuming the system is broken. For a failed AAP job, inspect its task output and record the job ID and error.
+If no card appears, check Kafka and agent health using xref:03-environment.adoc[application readiness]. If the guard rejects the restart, inspect the outcome and ticket instead of assuming the system is broken. For a failed job, record the job ID and the error shown on the card.
 
-Continue to xref:06-network-oom.adoc[compare OOM remediation and Lightspeed playbook generation].
+Continue to xref:06-network-oom.adoc[compare remediation decisions].

@@ -6,6 +6,8 @@ Try a congestion scenario, then send normal traffic to see when the RAN workflow
 
 *Estimated time:* 10 minutes.
 
+NOTE: This module requires an environment that includes RAN. Skip it if there is no `hub-ran-frontend` Route.
+
 == Learning objectives
 
 * Follow a congestion diagnosis to its mapped automation job.
@@ -13,7 +15,7 @@ Try a congestion scenario, then send normal traffic to see when the RAN workflow
 
 == Exercise 1: Try a congestion scenario
 
-This sample represents gradually increasing network congestion. The intended classification maps to the `ran-load-balance` AAP template, which updates the RAN simulator. Check the actual classification and job outcome on the incident card.
+This sample represents gradually increasing network congestion. The intended classification maps to the `ran-load-balance` AAP template. The job is simulated. Check the actual classification and job outcome on the incident card.
 
 . In the RAN dashboard, select *Anomaly List*. Under *Demo Mode*, click *High Network Congestion (Gradual Buildup)* once.
 +
@@ -23,7 +25,7 @@ image::ran-congestion-trigger.png[Congestion demo trigger showing incident ID to
 . Wait for the new card under *Recent Anomalies*. Use the incident ID returned by the trigger to identify it.
 . Read *Mantis RCA*, *LLM Explanation*, and *Recommended Fix*. The intended classification is `High Network Congestion (Gradual Buildup)`, with a recommendation addressing congestion. Model predictions and explanation wording can vary.
 +
-.Example congestion incident from a run with mocked AAP. The job output is simulated; your lab uses real AAP.
+.Example congestion incident with mocked AAP.
 image::ran-congestion-incident.png[Congestion incident card showing classification explanation and simulated job outcome,link=self,window=blank]
 +
 . Check *Job* and *Job outcome* on the same card. The congestion category maps to `ran-load-balance`; a successful job shows the *Remediated* badge.
@@ -39,7 +41,7 @@ Normal traffic is expected to stop at anomaly detection. The detector does not e
 
 . Wait for the congestion scenario to finish and check that the dashboard shows no required dependency failures.
 . Click *Normal Traffic (No Anomaly)* once. Record the returned incident ID, topic, offset, and publication time.
-. Observe *Recent Anomalies* for one minute. Look for the returned incident ID; earlier fault cards remain visible. Check recent AAP jobs for that ID in job details or variables.
+. Observe *Recent Anomalies* for one minute. Look for the returned incident ID; earlier fault cards remain visible. Check the `aap-mock` pod logs for a new `Launched job` line after the publication time.
 . Record one result: no matching card or job observed, a matching anomaly appeared, or dependency errors prevented the check. Stop the observation after one minute; this interval is an exercise limit, not a processing guarantee.
 
 === Verify
