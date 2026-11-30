@@ -1,17 +1,10 @@
 ---
+# Showroom layout for the Red Hat Demo Platform (see docs/rhdp-lab-guide.md).
+# The guide is content-only: no exercise needs a terminal, and FSC does not
+# support embedded OpenShift console tabs.
 type: showroom
-default_width: 30
+default_width: 100
 persist_url_state: true
 view_switcher:
-  enabled: true
-  default_mode: split
-tabs:
-  - name: OpenShift Console
-    url: 'https://console-openshift-console.${DOMAIN}'
-  - name: Terminal
-    path: /wetty
-    port: 443
-
-# Provisioning can add Network, RAN, and AAP tabs using resolved access URLs.
-# Do not infer tenant hostnames from the shared cluster domain.
-# Until then, use service details or the application namespace Routes.
+  enabled: false
+tabs: []

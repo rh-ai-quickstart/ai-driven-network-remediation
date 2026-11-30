@@ -116,3 +116,7 @@ TelecomTS/
 
 # Private RCA recovery artifacts (never commit model weights)
 model-serving/ran-rca-ml-service/.private-artifacts/
+
+# Local Showroom guide build (see docs/rhdp-lab-guide.md)
+www/
+.cache/
