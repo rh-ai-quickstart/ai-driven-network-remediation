@@ -35,7 +35,7 @@ spec:
               HUB_NAMESPACE="{{ .Release.Namespace }}"
               EDGE_SERVER="{{ .Values.edgeRbac.edgeApiServer | default "https://kubernetes.default.svc" }}"
               SA_NAME=noc-openshift-mcp
-              SCOPED_NAME="noc-openshift-mcp-${EDGE_NAMESPACE}"
+              SCOPED_NAME="{{ .Values.edgeRbac.clusterResourcePrefix }}noc-openshift-mcp-${EDGE_NAMESPACE}"
 
               oc create namespace "$EDGE_NAMESPACE" 2>/dev/null || true
 

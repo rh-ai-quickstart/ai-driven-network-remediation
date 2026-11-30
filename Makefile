@@ -5,6 +5,8 @@ VERSION         ?= 0.1.5
 ARCH            ?= linux/amd64
 NAMESPACE       ?= hub
 EDGE_NAMESPACE  ?= dark-noc-edge
+# Optional prefix for cluster-scoped RBAC names (shared clusters).
+CLUSTER_RESOURCE_PREFIX ?=
 DEMO_WORKLOAD   ?= edge-nginx
 RELEASE         ?= hub
 PUSH_EXTRA_ARGS ?=
@@ -397,6 +399,7 @@ helm_all_args = \
 	--set global.frontendAuth.enabled=$(FRONTEND_AUTH_ENABLED) \
 	--set network.edgeRbac.enabled=$(EDGE_RBAC_ENABLED) \
 	--set-string network.edgeRbac.edgeNamespace='$(EDGE_NAMESPACE)' \
+	--set-string network.edgeRbac.clusterResourcePrefix='$(CLUSTER_RESOURCE_PREFIX)' \
 	--set-string network.chatbotService.env.demoWorkload='$(DEMO_WORKLOAD)' \
 	--set-string network.chatbotService.env.edgeSiteId='$(EDGE_SITE_ID)' \
 	$(if $(filter true,$(ENABLE_CPU_DEMO)),--set-string network.chatbotService.env.cpuDemoSiteA='$(CPU_DEMO_SITE_A)' --set-string network.chatbotService.env.cpuDemoSiteB='$(CPU_DEMO_SITE_B)',) \
@@ -845,11 +848,11 @@ edge-rbac-teardown:
 	# Cluster-scoped RBAC is deleted only if it belongs to this installation.
 	# Unprefixed name from hub/mcp-servers/mcp-openshift/deploy/setup-edge-rbac.sh
 	bash scripts/delete-owned-cluster-rbac.sh noc-openshift-mcp $(EDGE_NAMESPACE)
-	# Helm edge-rbac Job scopes ClusterRole(Binding) as noc-openshift-mcp-<ns>
-	bash scripts/delete-owned-cluster-rbac.sh noc-openshift-mcp-$(EDGE_NAMESPACE) $(EDGE_NAMESPACE)
-	# Setup Job RBAC are Helm hooks named <network.fullname>-edge-rbac-<ns>. Read the
-	# name from helm (or EDGE_RBAC_HOOK_NAMES / pre-uninstall stamp) so a custom
-	# fullnameOverride is not left behind.
+	# Helm edge-rbac Job scopes ClusterRole(Binding) as [prefix]noc-openshift-mcp-<ns>
+	bash scripts/delete-owned-cluster-rbac.sh $(CLUSTER_RESOURCE_PREFIX)noc-openshift-mcp-$(EDGE_NAMESPACE) $(EDGE_NAMESPACE)
+	# Setup Job RBAC are Helm hooks named <prefix><network.fullname>-edge-rbac-<ns>.
+	# Read the name from helm (or EDGE_RBAC_HOOK_NAMES / pre-uninstall stamp) so a
+	# custom fullnameOverride or clusterResourcePrefix is not left behind.
 	@hooks="$(EDGE_RBAC_HOOK_NAMES)"; \
 	if [ -z "$$hooks" ] && [ -f "$(EDGE_RBAC_HOOKS_FILE)" ]; then \
 		hooks=$$(tr '\n' ' ' < "$(EDGE_RBAC_HOOKS_FILE)"); \
@@ -858,7 +861,7 @@ edge-rbac-teardown:
 		hooks=$$(bash scripts/edge-rbac-hook-names.sh "$(RELEASE)" "$(NAMESPACE)" 2>/dev/null || true); \
 	fi; \
 	if [ -z "$$hooks" ]; then \
-		hooks="hub-edge-rbac-$(NAMESPACE)"; \
+		hooks="$(CLUSTER_RESOURCE_PREFIX)hub-edge-rbac-$(NAMESPACE)"; \
 	fi; \
 	for name in $$hooks; do \
 		bash scripts/delete-owned-cluster-rbac.sh "$$name" "$(NAMESPACE)"; \

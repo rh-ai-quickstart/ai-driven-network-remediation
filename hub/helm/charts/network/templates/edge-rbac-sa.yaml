@@ -14,7 +14,7 @@ metadata:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: {{ include "network.fullname" . }}-edge-rbac-{{ .Release.Namespace }}
+  name: {{ .Values.edgeRbac.clusterResourcePrefix }}{{ include "network.fullname" . }}-edge-rbac-{{ .Release.Namespace }}
   labels:
     {{- include "network.labels" . | nindent 4 }}
   annotations:
@@ -32,7 +32,7 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: {{ include "network.fullname" . }}-edge-rbac-{{ .Release.Namespace }}
+  name: {{ .Values.edgeRbac.clusterResourcePrefix }}{{ include "network.fullname" . }}-edge-rbac-{{ .Release.Namespace }}
   labels:
     {{- include "network.labels" . | nindent 4 }}
   annotations:
@@ -42,7 +42,7 @@ metadata:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: {{ include "network.fullname" . }}-edge-rbac-{{ .Release.Namespace }}
+  name: {{ .Values.edgeRbac.clusterResourcePrefix }}{{ include "network.fullname" . }}-edge-rbac-{{ .Release.Namespace }}
 subjects:
   - kind: ServiceAccount
     name: {{ include "network.fullname" . }}-edge-rbac
