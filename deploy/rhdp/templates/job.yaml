@@ -1,0 +1,81 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: adnr-installer
+  namespace: {{ .Values.installer.namespace }}
+  labels:
+    {{- include "adnr-rhdp.labels" . | nindent 4 }}
+  annotations:
+    # Recreated on each Argo CD sync. `make deploy` uses helm upgrade --install.
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  backoffLimit: {{ .Values.installer.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.installer.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "adnr-rhdp.labels" . | nindent 8 }}
+    spec:
+      serviceAccountName: adnr-installer
+      restartPolicy: Never
+      containers:
+        - name: installer
+          image: {{ .Values.installer.image | quote }}
+          command: ["/bin/bash", "/opt/installer/install.sh"]
+          envFrom:
+            - secretRef:
+                name: adnr-installer-credentials
+          env:
+            - name: HOME
+              value: /work
+            - name: REPO_URL
+              value: {{ .Values.gitops.repoURL | quote }}
+            - name: REPO_REVISION
+              value: {{ .Values.gitops.revision | quote }}
+            - name: APP_NAMESPACE
+              value: {{ .Values.app.namespace | quote }}
+            - name: APP_EDGE_NAMESPACE
+              value: {{ .Values.app.edgeNamespace | quote }}
+            - name: APP_FRONTEND_AUTH
+              value: {{ .Values.app.frontendAuth | quote }}
+            - name: KAFKA_STORAGE_CLASS
+              value: {{ .Values.app.kafkaStorageClass | quote }}
+            - name: APP_IMAGE_REGISTRY
+              value: {{ .Values.app.imageRegistry | quote }}
+            - name: APP_IMAGE_VERSION
+              value: {{ .Values.app.imageVersion | quote }}
+            - name: RAN_DETECT_URL
+              value: {{ .Values.ran.detectUrl | quote }}
+            - name: RAN_CLASSIFY_URL
+              value: {{ .Values.ran.classifyUrl | quote }}
+            - name: APP_CLUSTER_RESOURCE_PREFIX
+              value: {{ .Values.app.clusterResourcePrefix | quote }}
+            - name: OC_URL
+              value: {{ .Values.installer.oc.url | quote }}
+            - name: OC_SHA256
+              value: {{ .Values.installer.oc.sha256 | quote }}
+            - name: HELM_URL
+              value: {{ .Values.installer.helm.url | quote }}
+            - name: HELM_SHA256
+              value: {{ .Values.installer.helm.sha256 | quote }}
+          volumeMounts:
+            - name: script
+              mountPath: /opt/installer
+              readOnly: true
+            - name: work
+              mountPath: /work
+          resources:
+            requests:
+              cpu: 200m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+      volumes:
+        - name: script
+          configMap:
+            name: adnr-installer-script
+        - name: work
+          emptyDir: {}
