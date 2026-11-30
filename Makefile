@@ -5,6 +5,8 @@ VERSION         ?= 0.1.5
 ARCH            ?= linux/amd64
 NAMESPACE       ?= hub
 EDGE_NAMESPACE  ?= dark-noc-edge
+# Optional prefix for cluster-scoped RBAC names (shared clusters).
+CLUSTER_RESOURCE_PREFIX ?=
 DEMO_WORKLOAD   ?= edge-nginx
 RELEASE         ?= hub
 PUSH_EXTRA_ARGS ?=
@@ -397,6 +399,7 @@ helm_all_args = \
 	--set global.frontendAuth.enabled=$(FRONTEND_AUTH_ENABLED) \
 	--set network.edgeRbac.enabled=$(EDGE_RBAC_ENABLED) \
 	--set-string network.edgeRbac.edgeNamespace='$(EDGE_NAMESPACE)' \
+	--set-string network.edgeRbac.clusterResourcePrefix='$(CLUSTER_RESOURCE_PREFIX)' \
 	--set-string network.chatbotService.env.demoWorkload='$(DEMO_WORKLOAD)' \
 	--set-string network.chatbotService.env.edgeSiteId='$(EDGE_SITE_ID)' \
 	$(if $(filter true,$(ENABLE_CPU_DEMO)),--set-string network.chatbotService.env.cpuDemoSiteA='$(CPU_DEMO_SITE_A)' --set-string network.chatbotService.env.cpuDemoSiteB='$(CPU_DEMO_SITE_B)',) \
@@ -831,8 +834,11 @@ edge-rbac-teardown:
 	sed 's/EDGE_NAMESPACE_PLACEHOLDER/$(EDGE_NAMESPACE)/g' hub/mcp-servers/mcp-openshift/deploy/edge-rbac.yaml \
 		| oc delete -n $(EDGE_NAMESPACE) --ignore-not-found -f -
 	# Helm edge-rbac Job scopes ClusterRole(Binding) as noc-openshift-mcp-<ns>
-	oc delete clusterrolebinding noc-openshift-mcp-$(EDGE_NAMESPACE) --ignore-not-found
-	oc delete clusterrole noc-openshift-mcp-$(EDGE_NAMESPACE) --ignore-not-found
+	oc delete clusterrolebinding $(CLUSTER_RESOURCE_PREFIX)noc-openshift-mcp-$(EDGE_NAMESPACE) --ignore-not-found
+	oc delete clusterrole $(CLUSTER_RESOURCE_PREFIX)noc-openshift-mcp-$(EDGE_NAMESPACE) --ignore-not-found
+	# The setup Job's own RBAC are Helm hooks, which helm uninstall leaves behind.
+	oc delete clusterrolebinding $(CLUSTER_RESOURCE_PREFIX)hub-edge-rbac-$(NAMESPACE) --ignore-not-found
+	oc delete clusterrole $(CLUSTER_RESOURCE_PREFIX)hub-edge-rbac-$(NAMESPACE) --ignore-not-found
 	oc delete clusterrolebinding hub-edge-rbac-hub --ignore-not-found
 	oc delete clusterrole hub-edge-rbac-hub --ignore-not-found
 	oc delete secret noc-openshift-edge-kubeconfig -n $(NAMESPACE) --ignore-not-found
