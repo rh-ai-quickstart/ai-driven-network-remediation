@@ -828,13 +828,14 @@ _check-lightspeed-operator: _require-aap-operator
 
 .PHONY: edge-rbac-teardown
 edge-rbac-teardown:
-	sed 's/EDGE_NAMESPACE_PLACEHOLDER/$(EDGE_NAMESPACE)/g' hub/mcp-servers/mcp-openshift/deploy/edge-rbac.yaml \
-		| oc delete -n $(EDGE_NAMESPACE) --ignore-not-found -f -
+	oc delete serviceaccount/noc-openshift-mcp secret/noc-openshift-mcp-token -n $(EDGE_NAMESPACE) --ignore-not-found
+	# Cluster-scoped RBAC is deleted only if it belongs to this installation.
+	# Unprefixed name from hub/mcp-servers/mcp-openshift/deploy/setup-edge-rbac.sh
+	bash scripts/delete-owned-cluster-rbac.sh noc-openshift-mcp $(EDGE_NAMESPACE)
 	# Helm edge-rbac Job scopes ClusterRole(Binding) as noc-openshift-mcp-<ns>
-	oc delete clusterrolebinding noc-openshift-mcp-$(EDGE_NAMESPACE) --ignore-not-found
-	oc delete clusterrole noc-openshift-mcp-$(EDGE_NAMESPACE) --ignore-not-found
-	oc delete clusterrolebinding hub-edge-rbac-hub --ignore-not-found
-	oc delete clusterrole hub-edge-rbac-hub --ignore-not-found
+	bash scripts/delete-owned-cluster-rbac.sh noc-openshift-mcp-$(EDGE_NAMESPACE) $(EDGE_NAMESPACE)
+	# The Job's own RBAC are Helm hooks, which helm uninstall leaves behind.
+	bash scripts/delete-owned-cluster-rbac.sh hub-edge-rbac-$(NAMESPACE) $(NAMESPACE)
 	oc delete secret noc-openshift-edge-kubeconfig -n $(NAMESPACE) --ignore-not-found
 
 # ══════════════════════════════════════════════════════════════════════
