@@ -52,6 +52,12 @@ spec:
               value: {{ .Values.ran.classifyUrl | quote }}
             - name: APP_CLUSTER_RESOURCE_PREFIX
               value: {{ .Values.app.clusterResourcePrefix | quote }}
+            - name: AAP_ENABLED
+              value: {{ include "adnr-rhdp.aapEnabled" . | default "false" | quote }}
+            - name: AAP_URL
+              value: {{ include "adnr-rhdp.aapUrl" . | quote }}
+            - name: DEPLOYER_DOMAIN
+              value: {{ .Values.deployer.domain | quote }}
             - name: OC_URL
               value: {{ .Values.installer.oc.url | quote }}
             - name: OC_SHA256

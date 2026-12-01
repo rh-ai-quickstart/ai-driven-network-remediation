@@ -1,0 +1,41 @@
+---
+- name: Apply the selected response to the tenant RAN simulator
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Require explicit lab target and Kubernetes credentials
+      ansible.builtin.assert:
+        that:
+          - lab_namespace | default('') | length > 0
+          - remediation_action | default('') | length > 0
+          - lookup('env', 'K8S_AUTH_HOST') | length > 0
+          - lookup('env', 'K8S_AUTH_API_KEY') | length > 0
+          - lookup('env', 'K8S_AUTH_SSL_CA_CERT') | length > 0
+    - name: Record the response in the controlled RAN simulator
+      ansible.builtin.uri:
+        url: "{{ lookup('env', 'K8S_AUTH_HOST') }}/api/v1/namespaces/{{ lab_namespace }}/configmaps/{{ lab_state_name | default('adnr-ran-state') }}"
+        method: PATCH
+        headers:
+          Authorization: "Bearer {{ lookup('env', 'K8S_AUTH_API_KEY') }}"
+          Content-Type: application/merge-patch+json
+        validate_certs: true
+        ca_path: "{{ lookup('env', 'K8S_AUTH_SSL_CA_CERT') }}"
+        body_format: json
+        body:
+          data:
+            status: healthy
+            last_action: "{{ remediation_action }}"
+            incident_id: "{{ incident_id | default('manual-lab-run') }}"
+            root_cause_category: "{{ root_cause_category | default('unknown') }}"
+        status_code: 200
+      register: simulator
+      no_log: true
+      changed_when: true
+    - name: Verify the simulator recorded this incident and response
+      ansible.builtin.assert:
+        that:
+          - simulator.json.data.status == 'healthy'
+          - simulator.json.data.last_action == remediation_action
+          - simulator.json.data.incident_id == (incident_id | default('manual-lab-run'))
+        success_msg: "Controlled RAN simulator updated and verified; no radio equipment was changed."

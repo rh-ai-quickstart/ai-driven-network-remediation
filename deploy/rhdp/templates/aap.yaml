@@ -1,0 +1,238 @@
+{{- if include "adnr-rhdp.aapEnabled" . }}
+{{- $seat := .Values.app.namespace }}
+{{- $setup := printf "%s-aap-setup" $seat }}
+{{- $model := "adnr-lightspeed" }}
+{{- $aapUrl := include "adnr-rhdp.aapUrl" . }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $model }}
+  namespace: aap
+  labels:
+    {{- include "adnr-rhdp.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+type: Opaque
+data:
+  chatbot_url: {{ .Values.litemaas.apiUrl | b64enc | quote }}
+  chatbot_model: {{ .Values.litemaas.model | b64enc | quote }}
+  chatbot_token: {{ .Values.litemaas.apiKey | b64enc | quote }}
+  chatbot_llm_provider_type: {{ "rhoai_vllm" | b64enc }}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ $model }}
+  namespace: aap
+  labels:
+    {{- include "adnr-rhdp.labels" . | nindent 4 }}
+  annotations:
+    haproxy.router.openshift.io/timeout: 185s
+spec:
+  host: adnr-lightspeed.{{ .Values.deployer.domain }}
+  path: /v1/query
+  to: {kind: Service, name: aap-lightspeed-chatbot-api}
+  tls: {termination: reencrypt, insecureEdgeTerminationPolicy: None}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $model }}
+  namespace: aap
+  labels:
+    {{- include "adnr-rhdp.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/component: ansible-lightspeed-chatbot-api}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-ingress}}
+      ports: [{port: 8443, protocol: TCP}]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $setup }}
+  namespace: aap
+  labels:
+    {{- include "adnr-rhdp.labels" . | nindent 4 }}
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $seat }}-identity
+  namespace: aap
+  labels:
+    {{- include "adnr-rhdp.labels" . | nindent 4 }}
+  # AAP identities belong to the cluster order and survive a Showroom reinstall.
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+type: Opaque
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: adnr-aap-access
+  namespace: {{ $seat }}
+  labels:
+    {{- include "adnr-rhdp.labels" . | nindent 4 }}
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
+type: Opaque
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: adnr-aap-console
+  namespace: {{ $seat }}
+  labels:
+    {{- include "adnr-rhdp.labels" . | nindent 4 }}
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
+type: Opaque
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: aap-console-viewer
+  namespace: {{ $seat }}
+  labels:
+    {{- include "adnr-rhdp.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [adnr-aap-console]
+    verbs: [get]
+{{- range $ns := list "aap" $seat }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $setup }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "adnr-rhdp.labels" $ | nindent 4 }}
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
+rules:
+  {{- if eq $ns "aap" }}
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [aap-lightspeed-chatbot-api-key]
+    verbs: [get]
+  - apiGroups: [aap.ansible.com]
+    resources: [ansibleautomationplatforms]
+    resourceNames: [aap]
+    verbs: [patch]
+  {{- else }}
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [hub-agent-service, hub-ran-remediation-service, mcp-noc-aap]
+    verbs: [patch]
+  {{- end }}
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: {{ ternary (list (printf "%s-identity" $seat)) (list "adnr-aap-access" "adnr-aap-console") (eq $ns "aap") | toJson }}
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $setup }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "adnr-rhdp.labels" $ | nindent 4 }}
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $setup }}
+subjects:
+  - {kind: ServiceAccount, name: {{ $setup }}, namespace: aap}
+{{- end }}
+{{- range $phase := list "bootstrap" "provision" }}
+{{- $early := eq $phase "bootstrap" }}
+{{- $ns := ternary "aap" $seat $early }}
+{{- $name := printf "%s-aap-%s" $seat $phase }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "adnr-rhdp.labels" $ | nindent 4 }}
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
+data:
+  api.py: |
+    {{- $.Files.Get "files/aap/api.py" | nindent 4 }}
+  {{ $phase }}.py: |
+    {{- $.Files.Get (printf "files/aap/%s.py" $phase) | nindent 4 }}
+  {{- if not $early }}
+  network.yml: |
+    {{- $.Files.Get "files/playbooks/network.yml" | nindent 4 }}
+  ran.yml: |
+    {{- $.Files.Get "files/playbooks/ran.yml" | nindent 4 }}
+  {{- end }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "adnr-rhdp.labels" $ | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    # bootstrap before the installer; provision after make deploy has Gitea.
+    argocd.argoproj.io/sync-wave: {{ ternary "0" "3" $early | quote }}
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+spec:
+  activeDeadlineSeconds: 1800
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      {{- if $early }}
+      serviceAccountName: {{ $setup }}
+      {{- else }}
+      automountServiceAccountToken: false
+      {{- end }}
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: {{ $phase }}
+          image: {{ $.Values.installer.image | quote }}
+          command: [python3, -Bu, /scripts/{{ $phase }}.py]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          env:
+            {{- if $early }}
+            - {name: AAP_URL, value: {{ $aapUrl | quote }}}
+            - {name: SEAT, value: {{ $seat | quote }}}
+            - {name: ENABLE_ASSISTANT, value: "true"}
+            - {name: MODEL_SECRET, value: {{ $model | quote }}}
+            {{- else }}
+            - name: TENANT_CONFIG
+              value: {{ dict "tenant" $seat "edge_namespace" $.Values.app.edgeNamespace "aap_url" $aapUrl "execution_environment_image" "registry.redhat.io/ansible-automation-platform-26/ee-supported-rhel9:latest" | toJson | quote }}
+            {{- end }}
+          volumeMounts:
+            - {name: code, mountPath: /scripts, readOnly: true}
+            {{- if $early }}
+            - {name: admin, mountPath: /admin, readOnly: true}
+            {{- else }}
+            - {name: access, mountPath: /auth/aap, readOnly: true}
+            - {name: target, mountPath: /auth/target, readOnly: true}
+            - {name: gitea, mountPath: /auth/gitea, readOnly: true}
+            {{- end }}
+      volumes:
+        - {name: code, configMap: {name: {{ $name }}}}
+        {{- if $early }}
+        - {name: admin, secret: {secretName: aap-admin-credentials}}
+        {{- else }}
+        - {name: access, secret: {secretName: adnr-aap-access}}
+        - {name: target, secret: {secretName: adnr-aap-target}}
+        - {name: gitea, secret: {secretName: noc-gitea-secret, items: [{key: GITEA_TOKEN, path: GITEA_TOKEN}]}}
+        {{- end }}
+{{- end }}
+{{- end }}
