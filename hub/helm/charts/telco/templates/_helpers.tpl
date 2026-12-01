@@ -57,7 +57,7 @@ metadata:
     - --openshift-service-account={{ $name }}
     - --upstream=http://localhost:8080
     - --cookie-secret=$(COOKIE_SECRET)
-    - {{ printf "--openshift-sar={\"resource\":\"namespaces\",\"verb\":\"get\",\"name\":\"%s\"}" $ctx.Release.Namespace | quote }}
+    - {{ printf "--openshift-sar={\"resource\":\"namespaces\",\"verb\":\"get\",\"resourceName\":\"%s\"}" $ctx.Release.Namespace | quote }}
     - --skip-provider-button=true
   env:
     - name: COOKIE_SECRET
