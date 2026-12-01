@@ -27,6 +27,12 @@ spec:
                 secretKeyRef:
                   name: noc-gitea-secret
                   key: GITEA_ADMIN_PASSWORD
+            - name: GITEA_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: noc-gitea-secret
+                  key: GITEA_TOKEN
+                  optional: true
             - name: GITEA_USER
               valueFrom:
                 configMapKeyRef:
@@ -50,33 +56,40 @@ spec:
               kubectl exec "$GITEA_POD" -- gitea admin user create \
                 --admin --username "$GITEA_USER" --password "$GITEA_PASS" \
                 --email "$GITEA_EMAIL" --must-change-password=false 2>/dev/null || true
-              curl -fs -X DELETE "$GITEA/api/v1/users/$GITEA_USER/tokens/aap-integration" \
-                -u "$GITEA_USER:$GITEA_PASS" || true
-              TOKEN=$(curl -fs -X POST "$GITEA/api/v1/users/$GITEA_USER/tokens" \
-                -u "$GITEA_USER:$GITEA_PASS" \
-                -H "Content-Type: application/json" \
-                -d '{"name":"aap-integration","scopes":["write:repository","write:user"]}' \
-                | grep -o '"sha1":"[^"]*"' | cut -d'"' -f4)
-              curl -fs -X POST "$GITEA/api/v1/user/repos" \
-                -H "Authorization: token $TOKEN" \
-                -H "Content-Type: application/json" \
-                -d '{"name":"generated-playbooks","auto_init":true,"default_branch":"main"}' || true
-              NS=$(cat /var/run/secrets/kubernetes.io/serviceaccount/namespace)
-              SA_TOKEN=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)
-              KUBE=https://kubernetes.default.svc
-              ENCODED=$(printf '%s' "$TOKEN" | base64)
-              PASS_ENCODED=$(printf '%s' "$GITEA_PASS" | base64)
-              SECRET_DATA="{\"GITEA_TOKEN\":\"$ENCODED\",\"GITEA_ADMIN_PASSWORD\":\"$PASS_ENCODED\"}"
-              curl -fs -k -X PUT \
-                "$KUBE/api/v1/namespaces/$NS/secrets/noc-gitea-secret" \
-                -H "Authorization: Bearer $SA_TOKEN" \
-                -H "Content-Type: application/json" \
-                -d "{\"apiVersion\":\"v1\",\"kind\":\"Secret\",\"metadata\":{\"name\":\"noc-gitea-secret\",\"namespace\":\"$NS\"},\"data\":$SECRET_DATA}" \
-              || curl -fs -k -X POST \
-                "$KUBE/api/v1/namespaces/$NS/secrets" \
-                -H "Authorization: Bearer $SA_TOKEN" \
-                -H "Content-Type: application/json" \
-                -d "{\"apiVersion\":\"v1\",\"kind\":\"Secret\",\"metadata\":{\"name\":\"noc-gitea-secret\",\"namespace\":\"$NS\"},\"data\":$SECRET_DATA}"
+              TOKEN="${GITEA_TOKEN:-}"
+              if [ -z "$TOKEN" ]; then
+                # An interrupted initialization may have created a token without saving it.
+                curl -fs -o /dev/null -X DELETE "$GITEA/api/v1/users/$GITEA_USER/tokens/aap-integration" \
+                  -u "$GITEA_USER:$GITEA_PASS" || true
+                TOKEN_RESPONSE=$(curl -fsS -X POST "$GITEA/api/v1/users/$GITEA_USER/tokens" \
+                  -u "$GITEA_USER:$GITEA_PASS" \
+                  -H "Content-Type: application/json" \
+                  -d '{"name":"aap-integration","scopes":["write:repository","write:user"]}')
+                TOKEN=$(printf '%s' "$TOKEN_RESPONSE" | grep -o '"sha1":"[^"]*"' | cut -d'"' -f4)
+                if [ -z "$TOKEN" ]; then
+                  echo "Gitea did not return a token" >&2
+                  exit 1
+                fi
+              fi
+              if ! curl -fs -o /dev/null "$GITEA/api/v1/repos/$GITEA_USER/generated-playbooks" \
+                -H "Authorization: token $TOKEN"; then
+                curl -fsS -o /dev/null -X POST "$GITEA/api/v1/user/repos" \
+                  -H "Authorization: token $TOKEN" \
+                  -H "Content-Type: application/json" \
+                  -d '{"name":"generated-playbooks","auto_init":true,"default_branch":"main"}'
+              fi
+              if [ -z "${GITEA_TOKEN:-}" ]; then
+                SA_DIR=/var/run/secrets/kubernetes.io/serviceaccount
+                NS=$(cat "$SA_DIR/namespace")
+                SA_TOKEN=$(cat "$SA_DIR/token")
+                ENCODED=$(printf '%s' "$TOKEN" | base64)
+                # Patch only the token to preserve the existing GitOps metadata.
+                curl -fsS -o /dev/null -X PATCH --cacert "$SA_DIR/ca.crt" \
+                  "https://kubernetes.default.svc/api/v1/namespaces/$NS/secrets/noc-gitea-secret" \
+                  -H "Authorization: Bearer $SA_TOKEN" \
+                  -H "Content-Type: application/merge-patch+json" \
+                  -d "{\"data\":{\"GITEA_TOKEN\":\"$ENCODED\"}}"
+              fi
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -104,7 +117,8 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: ["secrets"]
-    verbs: ["get", "create", "update"]
+    resourceNames: ["noc-gitea-secret"]
+    verbs: ["patch"]
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list"]
