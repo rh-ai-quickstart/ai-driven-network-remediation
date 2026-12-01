@@ -25,12 +25,14 @@ Llama Stack runs as a plain `Deployment` (`llama-stack.managedByOperator=false`)
 | --- | --- |
 | Network workflow | Deployed |
 | RAN workflow | Only when both predictor URLs are set |
-| AAP and ServiceNow | Mocks. No playbook runs and tickets are held in memory. |
-| Lightspeed, CPU demo, fast-path healer, LokiStack, log forwarding | Disabled |
+| AAP | **Mock by default.** Set `aap.enabled` (or select the catalog AAP base) for a real controller: seat org, Lightspeed, Gitea playbooks and 14 job templates. |
+| ServiceNow | Always mocked |
+| Lightspeed, CPU demo | Enabled only with real AAP |
+| Fast-path healer, LokiStack, log forwarding | Disabled |
 | Dashboards | OpenShift login required |
 | S4 and external Kafka Routes | Disabled. Both services stay reachable inside the cluster. |
 
-Mocks are used because real AAP needs a licensed controller plus [manual project, template, and credential setup](integration-setup.md#aap-setup), and the `playbooks/ran-*.yml` files are placeholders with no tasks. See [the main README](../README.md#deploy) for real integrations.
+Mock AAP is the default so a Dedicated order works without a licensed controller. Real AAP reuses the chart path `deploy/rhdp` and Peter's seat bootstrap/provision scripts under `deploy/rhdp/files/aap/`, with Network and RAN playbooks in `deploy/rhdp/files/playbooks/`. It needs the controller in namespace `aap`, `aap-admin-credentials`, HTTPS `aap.url`, `deployer.domain` and LiteMaaS. The Showroom can then describe real job IDs; viewers read `adnr-aap-console` in the hub namespace.
 
 ## How it works
 
@@ -40,8 +42,10 @@ Argo CD renders `deploy/rhdp`, which creates the `adnr-installer` Job. The Job:
 2. Checks for a default storage class.
 3. Clones the ordered repository and revision.
 4. Clears any Helm release that an interrupted attempt left pending, by deleting only that revision's record.
-5. Runs `make deploy` with a single cluster, mocks, and a Helm-installed edge chart.
+5. Runs `make deploy` with a single cluster and a Helm-installed edge chart (mocks by default; real AAP when enabled).
 6. Publishes the dashboard URLs in a `demo.redhat.com/userinfo` ConfigMap.
+
+With real AAP, sync waves run a bootstrap Job before the installer (org, token, Lightspeed) and a provision Job after it (Gitea playbooks and templates).
 
 Running the Makefile keeps one source of truth for deployment settings. The trade-offs:
 
@@ -62,6 +66,7 @@ Other values are in [`deploy/rhdp/values.yaml`](../deploy/rhdp/values.yaml):
 | `llm.url`, `llm.id`, `llm.token` | Model access when `litemaas` is not provided. Never commit a token. |
 | `ran.detectUrl`, `ran.classifyUrl` | Enable RAN. Set both. |
 | `ran.detectToken`, `ran.classifyToken` | Optional predictor tokens |
+| `aap.enabled`, `aap.url` | Real AAP + Lightspeed. `aap.url` must be the HTTPS gateway. Also accepted via `bases.aap`. |
 | `app.kafkaStorageClass` | Kafka storage class. Empty uses the cluster default. |
 | `app.imageRegistry`, `app.imageVersion` | Override the application images |
 
@@ -93,5 +98,6 @@ Record the revision and results for each live order:
 - [ ] The `adnr-installer` Job completes, and a second sync also succeeds.
 - [ ] Dashboard URLs appear in the order details.
 - [ ] The Network dashboard requires login and loads.
-- [ ] CrashLoop, OOM, and escalation incidents appear with the expected mock job or ticket references.
+- [ ] CrashLoop, OOM, and escalation incidents appear with the expected mock job or ticket references (mock profile).
+- [ ] With real AAP: bootstrap and provision Jobs succeed; a Network job ID matches a controller job; `adnr-aap-console` lets the learner inspect it.
 - [ ] If RAN is enabled: antenna failure, congestion, and normal-traffic exercises behave as the guide describes.

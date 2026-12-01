@@ -1,0 +1,15 @@
+{{- if include "adnr-rhdp.aapEnabled" . }}
+{{- $hub := .Values.app.namespace }}
+{{- $edge := .Values.app.edgeNamespace }}
+{{- range $ns := list $hub $edge }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels:
+    {{- include "adnr-rhdp.labels" $ | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+{{- end }}
+{{- end }}
