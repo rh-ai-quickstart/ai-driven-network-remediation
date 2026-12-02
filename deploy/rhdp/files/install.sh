@@ -123,13 +123,13 @@ export LIGHTSPEED_VERIFY_SSL=true
 export ENABLE_CPU_DEMO=true
 
 # The Makefile appends HELM_EXTRA_ARGS last, so these override its settings.
-# The S4 Route would publish the object store, which holds the runbooks, behind
-# the chart's default password. The external Kafka Route only serves log
-# forwarding, which is disabled. Services inside the cluster need neither.
-# Llama Stack runs as a plain Deployment, so no operator or OpenShift AI is
-# needed (OpenShift AI 3.6 dropped the operator). fullnameOverride keeps the
-# Service name the application expects.
-export HELM_EXTRA_ARGS="--set llama-stack.managedByOperator=false --set llama-stack.fullnameOverride=llamastack-service --set s4.route.enabled=false --set kafka.kafka.externalRoute.enabled=false --set-string kafka.kafka.storage.storageClass=${kafka_storage_class}"
+# - Llama Stack as a Deployment (no operator / OpenShift AI).
+# - Disable S4 and external Kafka Routes.
+# - Kafka storage class from the cluster default.
+# - Disable network.aapCredential: make deploy would enable that org-1 hook for
+#   real AAP, which double-seeds Gitea/templates. Seat bootstrap+provision in
+#   deploy/rhdp owns controller setup for RHDP.
+export HELM_EXTRA_ARGS="--set llama-stack.managedByOperator=false --set llama-stack.fullnameOverride=llamastack-service --set s4.route.enabled=false --set kafka.kafka.externalRoute.enabled=false --set-string kafka.kafka.storage.storageClass=${kafka_storage_class} --set network.aapCredential.enabled=false"
 
 # An attempt killed mid-operation (Job deadline, eviction) leaves its Helm
 # release pending, and every later upgrade then fails with "another operation is

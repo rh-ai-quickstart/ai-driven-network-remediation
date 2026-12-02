@@ -32,11 +32,11 @@ Llama Stack runs as a plain `Deployment` (`llama-stack.managedByOperator=false`)
 | Dashboards | OpenShift login required |
 | S4 and external Kafka Routes | Disabled. Both services stay reachable inside the cluster |
 
-Real AAP reuses the order's controller in namespace `aap` and `aap-admin-credentials`. Bootstrap and provision live under `deploy/rhdp/files/aap/`; playbooks under `deploy/rhdp/files/playbooks/` publish into Gitea as `rhdp/*.yml`. Set `aap.consoleUser` so that OpenShift user can `get` `adnr-aap-console`; otherwise use `oc` as cluster-admin.
+Real AAP reuses the order's controller in namespace `aap` and `aap-admin-credentials`. Bootstrap and provision live under `deploy/rhdp/files/aap/`; playbooks under `deploy/rhdp/files/playbooks/` publish into Gitea as `rhdp/*.yml`. The installer runs `make deploy` for hub/edge (existing charts) and sets `network.aapCredential.enabled=false` so the quickstart's org-1 credential hook does not compete with seat provision. Set `aap.consoleUser` so that OpenShift user can `get` `adnr-aap-console`; otherwise use `oc` as cluster-admin.
 
 ## How it works
 
-Argo CD renders `deploy/rhdp`, which creates AAP bootstrap/provision Jobs and the `adnr-installer` Job. Sync waves:
+Argo CD renders a thin `deploy/rhdp` wrapper (installer Job + one `aap.yaml` for seat AAP). App workloads stay in `hub/helm` and `edge/helm` via `make deploy`. Sync waves:
 
 1. Bootstrap (wave 0): seat org, controller token, Lightspeed assistant.
 2. Installer (wave 2): downloads pinned `oc`/`helm`, clones the ordered revision, recovers interrupted Helm releases, waits for `adnr-aap-access`, runs `make deploy`.
