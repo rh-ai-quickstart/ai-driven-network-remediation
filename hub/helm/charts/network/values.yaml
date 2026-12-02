@@ -32,8 +32,8 @@ gitea:
 
 edgeRbac:
   enabled: false
-  # Optional prefix for the ClusterRole and ClusterRoleBinding names, to tell
-  # installations apart on a shared cluster.
+  # Optional cosmetic prefix for the ClusterRole and ClusterRoleBinding names
+  # only. Does not isolate namespaces, Secrets, Routes or Helm releases.
   clusterResourcePrefix: ""
   edgeNamespace: "hub"
   edgeApiServer: "https://kubernetes.default.svc"
