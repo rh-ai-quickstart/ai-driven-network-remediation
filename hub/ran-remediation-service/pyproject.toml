@@ -38,6 +38,7 @@ addopts = "--cov --cov-report=term-missing"
 [dependency-groups]
 dev = [
     "httpx>=0.28",
+    "jsonschema>=4.0",
     "pytest>=7.4.0",
     "pytest-asyncio>=1.4.0",
     "pytest-cov>=6.0",

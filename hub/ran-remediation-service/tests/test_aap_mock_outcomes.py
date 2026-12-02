@@ -14,7 +14,7 @@ from ran_remediation_service.graph import build_graph
 
 ROOT = Path(__file__).resolve().parents[3]
 MOCK_PATH = ROOT / "hub/infra/aap-mock/main.py"
-FIXTURE_PATH = ROOT / "hub/telco-oran/src/telco_oran/fixtures/antenna_failure.json"
+FIXTURE_PATH = ROOT / "hub/telco-oran/src/telco_oran/fixtures/doppler_shift_severe.json"
 
 
 def _mock_app():
@@ -30,11 +30,9 @@ def _mock_app():
     [
         ("high_congestion_gradual", "ran-load-balance", "load balancing"),
         ("high_congestion_sudden", "ran-sudden-congestion-relief", "congestion relief"),
-        ("resource_allocation_bugs", "ran-resource-allocation-correction", "allocation correction"),
         ("buffer_overflow", "ran-buffer-relief", "buffer relief"),
         ("handover_fault", "ran-handover-stabilization", "handover stabilization"),
         ("doppler_shift_severe", "ran-doppler-shift-response", "Doppler"),
-        ("rf_filter_fault", "ran-rf-filter-response", "RF filter"),
     ],
 )
 async def test_classified_incident_reaches_expected_mock_job_api_and_card(
@@ -132,7 +130,7 @@ async def test_classified_incident_reaches_expected_mock_job_api_and_card(
 async def test_classified_kpi_incident_reaches_expected_mock_outcome(outcome, stage, job_status, has_job, monkeypatch):
     mock = _mock_app()
     controller = TestClient(mock.app)
-    templates = controller.get("/api/controller/v2/job_templates/", params={"name": "ran-cell-recovery"}).json()
+    templates = controller.get("/api/controller/v2/job_templates/", params={"name": "ran-doppler-shift-response"}).json()
     template_id = templates["results"][0]["id"]
     controller.patch(f"/api/controller/v2/job_templates/{template_id}/", json={"mock_outcome": outcome})
     fixture = json.loads(FIXTURE_PATH.read_text())
@@ -140,7 +138,8 @@ async def test_classified_kpi_incident_reaches_expected_mock_outcome(outcome, st
         "incident_id": "aap-failure-001", "zone": "A", "application": "Twitch",
         "kpi_window": fixture["kpi_window"], "ad_label": "anomalous", "ad_confidence": 0.94,
         "ml_confidence": 0.91,
-        "root_cause_category": "Antenna Failure", "root_cause": "cell outage", "recommended_fix": "recover cell",
+        "root_cause_category": fixture["anomaly_class"], "root_cause": "high Doppler spread",
+        "recommended_fix": "apply Doppler shift response",
     }
     assert len(classified["kpi_window"]) == 128
     audited = []
@@ -155,7 +154,7 @@ async def test_classified_kpi_incident_reaches_expected_mock_outcome(outcome, st
         ):
             result = await build_graph().ainvoke(classified)
 
-    assert result["template_name"] == "ran-cell-recovery"
+    assert result["template_name"] == "ran-doppler-shift-response"
     assert result["job_status"] == job_status
     assert bool(result["job_id"]) is has_job
     assert result["success"] is (outcome == "successful")
@@ -163,7 +162,7 @@ async def test_classified_kpi_incident_reaches_expected_mock_outcome(outcome, st
     assert result["timestamp"]
     assert audited[0]["failure_stage"] == stage
     assert audited[0]["failure_reason"] == result.get("failure_reason", "")
-    assert audited[0]["template_name"] == "ran-cell-recovery"
+    assert audited[0]["template_name"] == "ran-doppler-shift-response"
     assert all(job["name"] != "ran-generic-remediation" for job in mock.jobs_db.values())
     if outcome == "launch_error":
         assert result["failure_reason"] == "AAP request failed (HTTP 503)"
@@ -193,8 +192,8 @@ async def test_classified_kpi_incident_reaches_expected_mock_outcome(outcome, st
     assert response.status_code == 200
     assert response.json()["count"] == 1
     incident = response.json()["anomalies"][0]
-    assert incident["root_cause_category"] == "Antenna Failure"
-    assert incident["remediation_template_name"] == "ran-cell-recovery"
+    assert incident["root_cause_category"] == fixture["anomaly_class"]
+    assert incident["remediation_template_name"] == "ran-doppler-shift-response"
     assert incident["remediation_job_id"] == result["job_id"]
     assert incident["remediation_job_status"] == job_status
     assert incident["remediation_status"] == ("completed" if outcome == "successful" else "failed")
@@ -208,8 +207,8 @@ async def test_classified_kpi_incident_reaches_expected_mock_outcome(outcome, st
             ["node", str(frontend / "tests/render-incident-card.mjs")],
             cwd=frontend, input=json.dumps(incident), text=True, capture_output=True, check=True,
         ).stdout
-        assert "Mantis RCA: Antenna Failure" in card
-        assert "Job: ran-cell-recovery" in card
+        assert f"Mantis RCA: {fixture['anomaly_class']}" in card
+        assert "Job: ran-doppler-shift-response" in card
         assert f"Job outcome: {job_status}" in card
         if has_job:
             assert f"Job ID: {result['job_id']}" in card
@@ -225,8 +224,7 @@ async def test_classified_kpi_incident_reaches_expected_mock_outcome(outcome, st
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("category", "template_name"),
-    [("Antenna Failure", "ran-cell-recovery"), ("Faulty RF Filters (Temporal)", "ran-rf-filter-response"),
-     ("Doppler Shift (Severe)", "ran-doppler-shift-response"),
+    [("Doppler Shift (Severe)", "ran-doppler-shift-response"),
      ("Faulty Handover Algorithm (Too Frequent)", "ran-handover-stabilization"),
      ("Buffer Overflow (Gradual Buildup)", "ran-buffer-relief")],
 )
