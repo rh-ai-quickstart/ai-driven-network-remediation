@@ -82,9 +82,9 @@ if [[ -n "${RAN_DETECT_URL}" && -n "${RAN_CLASSIFY_URL}" ]]; then
 fi
 
 # ── Deploy ────────────────────────────────────────────────────────
-# Default: mock AAP and ServiceNow. When AAP_ENABLED=true, wait for the
-# chart's bootstrap Job to publish adnr-aap-access, then deploy against
-# the real controller and Lightspeed (ServiceNow stays mocked).
+# Real AAP + Lightspeed only. Wait for the bootstrap Job to publish
+# adnr-aap-access, then make deploy against the controller. ServiceNow
+# stays mocked.
 export NAMESPACE="${APP_NAMESPACE}"
 export EDGE_NAMESPACE="${APP_EDGE_NAMESPACE}"
 export FRONTEND_AUTH_ENABLED="${APP_FRONTEND_AUTH}"
@@ -102,31 +102,23 @@ export CLUSTER_RESOURCE_PREFIX="${APP_CLUSTER_RESOURCE_PREFIX}"
 if [[ -n "${APP_IMAGE_REGISTRY}" ]]; then export REGISTRY="${APP_IMAGE_REGISTRY}"; fi
 if [[ -n "${APP_IMAGE_VERSION}" ]]; then export VERSION="${APP_IMAGE_VERSION}"; fi
 
-aap_enabled=false
-if [[ "${AAP_ENABLED:-false}" == "true" ]]; then
-  aap_enabled=true
-  [[ -n "${AAP_URL}" ]] || fail "AAP_ENABLED=true requires AAP_URL."
-  [[ -n "${DEPLOYER_DOMAIN}" ]] || fail "AAP_ENABLED=true requires DEPLOYER_DOMAIN."
-  log "Waiting for AAP bootstrap to publish adnr-aap-access"
-  token=""
-  for _ in $(seq 1 90); do
-    token=$(oc get secret adnr-aap-access -n "${NAMESPACE}" -o jsonpath='{.data.AAP_TOKEN}' 2>/dev/null || true)
-    [[ -n "${token}" ]] && break
-    sleep 10
-  done
-  [[ -n "${token}" ]] || fail "AAP bootstrap did not publish AAP_TOKEN in ${NAMESPACE}/adnr-aap-access."
-  export ENABLE_AAP_MOCK=false
-  export AAP_SECRET_NAME=adnr-aap-access
-  export AAP_URL
-  export ENABLE_LIGHTSPEED=true
-  export LIGHTSPEED_URL="https://adnr-lightspeed.${DEPLOYER_DOMAIN}/v1/query"
-  export LIGHTSPEED_VERIFY_SSL=true
-  export ENABLE_CPU_DEMO=true
-else
-  export ENABLE_AAP_MOCK=true
-  export ENABLE_LIGHTSPEED=false
-  export ENABLE_CPU_DEMO=false
-fi
+[[ -n "${AAP_URL}" ]] || fail "AAP_URL is required (HTTPS controller gateway)."
+[[ -n "${DEPLOYER_DOMAIN}" ]] || fail "DEPLOYER_DOMAIN is required for the Lightspeed Route."
+log "Waiting for AAP bootstrap to publish adnr-aap-access"
+token=""
+for _ in $(seq 1 90); do
+  token=$(oc get secret adnr-aap-access -n "${NAMESPACE}" -o jsonpath='{.data.AAP_TOKEN}' 2>/dev/null || true)
+  [[ -n "${token}" ]] && break
+  sleep 10
+done
+[[ -n "${token}" ]] || fail "AAP bootstrap did not publish AAP_TOKEN in ${NAMESPACE}/adnr-aap-access."
+export ENABLE_AAP_MOCK=false
+export AAP_SECRET_NAME=adnr-aap-access
+export AAP_URL
+export ENABLE_LIGHTSPEED=true
+export LIGHTSPEED_URL="https://adnr-lightspeed.${DEPLOYER_DOMAIN}/v1/query"
+export LIGHTSPEED_VERIFY_SSL=true
+export ENABLE_CPU_DEMO=true
 
 # The Makefile appends HELM_EXTRA_ARGS last, so these override its settings.
 # The S4 Route would publish the object store, which holds the runbooks, behind
@@ -158,7 +150,7 @@ log "Checking for interrupted Helm releases"
 recover_release hub "${NAMESPACE}"
 recover_release adnr-edge "${EDGE_NAMESPACE}"
 
-log "Running make deploy (RAN enabled: ${enable_ran}; real AAP: ${aap_enabled})"
+log "Running make deploy (RAN enabled: ${enable_ran}; real AAP)"
 # --silent keeps make from echoing commands that contain the model token.
 make --silent deploy
 
@@ -180,10 +172,8 @@ info_args=(
 if [[ "${enable_ran}" == "true" ]]; then
   info_args+=(--from-literal=ran_dashboard_url="$(route_url hub-ran-frontend)")
 fi
-if [[ "${aap_enabled}" == "true" ]]; then
-  info_args+=(--from-literal=aap_console_secret=adnr-aap-console)
-  info_args+=(--from-literal=aap_url="${AAP_URL}")
-fi
+info_args+=(--from-literal=aap_console_secret=adnr-aap-console)
+info_args+=(--from-literal=aap_url="${AAP_URL}")
 oc create configmap adnr-userinfo -n "${NAMESPACE}" "${info_args[@]}" \
   --dry-run=client -o yaml |
   oc label --local -f - demo.redhat.com/userinfo= \

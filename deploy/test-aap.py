@@ -121,6 +121,7 @@ class ProvisionTests(unittest.TestCase):
         self.assertTrue(target["verify_ssl"])
         self.assertEqual(target["ssl_ca_cert"], "TARGET_CA_SENTINEL")
         for obj in templates:
+            self.assertTrue(obj["playbook"].startswith("rhdp/"), obj["playbook"])
             self.assertTrue((ROOT / "deploy/rhdp/files/playbooks" / Path(obj["playbook"]).name).is_file())
             self.assertEqual(json.loads(obj["extra_vars"])["remediation_action"], obj["name"])
 

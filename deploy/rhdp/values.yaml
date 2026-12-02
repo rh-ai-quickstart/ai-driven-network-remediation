@@ -38,15 +38,17 @@ ran:
   classifyUrl: ""
   classifyToken: ""
 
-# ── Real AAP + Lightspeed (optional) ───────────────────────────────
-# Default is mock AAP. Set enabled, or select the catalog AAP base
-# (bases.aap), to provision a seat org, controller token, Lightspeed
-# assistant, Gitea playbooks and the 14 Network/RAN job templates.
-# Requires the controller in namespace `aap` and aap-admin-credentials.
+# ── AAP + Lightspeed (required) ────────────────────────────────────
+# Orders must select the Ansible Automation Platform base. The chart
+# provisions a seat org, controller token, Lightspeed, Gitea playbooks
+# and the 14 Network/RAN job templates. Needs the controller in
+# namespace `aap` and aap-admin-credentials. ServiceNow stays mocked.
 aap:
-  enabled: false
   # HTTPS gateway URL from the order (for example https://aap-….example).
   url: ""
+  # OpenShift username allowed to read adnr-aap-console (Showroom viewer).
+  # Empty skips the RoleBinding; cluster-admin can still oc get the Secret.
+  consoleUser: ""
 
 # ── Application ────────────────────────────────────────────────────
 # A Showroom lab guide that names these namespaces must match them.
@@ -60,11 +62,11 @@ app:
   clusterResourcePrefix: ""
   # Storage class for Kafka. Empty uses the cluster's default class.
   kafkaStorageClass: ""
-  # Application image registry and tag. Empty keeps the Makefile defaults.
-  # The default tag is rebuilt on every push to main, so for events point these
-  # at a tag that is never overwritten.
-  imageRegistry: ""
-  imageVersion: ""
+  # Application image registry and tag. Match the Makefile defaults so an
+  # RHDP order does not silently track a moving rebuild of another tag.
+  # For events, point these at a tag that is never overwritten.
+  imageRegistry: "quay.io/rh-ai-quickstart"
+  imageVersion: "0.1.5"
 
 # ── Installer Job ──────────────────────────────────────────────────
 installer:
