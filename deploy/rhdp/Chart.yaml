@@ -1,8 +1,5 @@
 apiVersion: v2
 name: adnr-rhdp
-description: >-
-  Red Hat Demo Platform (Field Sourced Content) entry point. Runs the
-  quickstart's own `make deploy` from an in-cluster Job, plus seat-scoped
-  AAP bootstrap/provision. Does not re-ship hub/edge charts.
+description: Shared FSC chart for AI-Driven Network Remediation (per-seat hub/edge via Argo)
 type: application
-version: 0.1.1
+version: 0.2.0

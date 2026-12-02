@@ -22,12 +22,12 @@ RAN_TEMPLATES = (
 
 
 def publish_playbooks(gitea, directory):
-    # Generated playbooks use playbooks/*.yaml. Reserve rhdp/ for trusted
+    # Generated playbooks use playbooks/*.yaml. Reserve fsc/ for trusted
     # chart content and compare bytes so a retry does not create a commit.
     for name in ("network.yml", "ran.yml"):
         content = (directory / name).read_bytes()
-        path = f"/api/v1/repos/noc/generated-playbooks/contents/rhdp/{name}"
-        payload = {"content": b64encode(content).decode(), "message": f"Install RHDP {name}"}
+        path = f"/api/v1/repos/noc/generated-playbooks/contents/fsc/{name}"
+        payload = {"content": b64encode(content).decode(), "message": f"Install FSC {name}"}
         try:
             current = gitea.request("GET", path)
         except StatusError as exc:
@@ -139,10 +139,10 @@ class Seat:
         )
         self.sync_project(generated)
         playbooks = {
-            "restart-nginx": "rhdp/network.yml",
-            "scale-up-workers": "rhdp/network.yml",
-            "lightspeed-runner": "rhdp/network.yml",
-            **{name: "rhdp/ran.yml" for name in RAN_TEMPLATES},
+            "restart-nginx": "fsc/network.yml",
+            "scale-up-workers": "fsc/network.yml",
+            "lightspeed-runner": "fsc/network.yml",
+            **{name: "fsc/ran.yml" for name in RAN_TEMPLATES},
         }
         variables = {
             "namespace": self.config["edge_namespace"],

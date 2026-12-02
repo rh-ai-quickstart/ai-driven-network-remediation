@@ -1,5 +1,6 @@
 # /// script
-# dependencies = ["ansible-core==2.19.9"]
+# requires-python = ">=3.10,<3.13"
+# dependencies = ["ansible-core==2.16.20"]
 # ///
 """Run the FSC playbooks against a local TLS Kubernetes API fixture."""
 

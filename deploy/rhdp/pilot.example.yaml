@@ -1,0 +1,24 @@
+# Offline render fixture. FSC supplies these fields on a real Shared order.
+guid: demo
+gitops:
+  repoURL: https://github.com/ccamacho/ai-driven-network-remediation.git
+  revision: rhdp-deploy
+  path: deploy/rhdp
+quickstart:
+  repoURL: ""
+  revision: ""
+bases: {rhoai: true, aap: true}
+aap:
+  url: https://aap.example.invalid
+  adminPassword: offline-aap-admin
+deployer:
+  domain: apps.example.invalid
+user: {count: 1}
+multi_user:
+  users:
+    - username: user1
+litemaas:
+  enabled: true
+  apiUrl: https://maas.example.invalid/v1
+  model: llama-scout-17b
+  apiKey: offline-test-only

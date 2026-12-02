@@ -1,0 +1,13 @@
+{{- if not .Values.existingMaaSSecret }}
+{{- range .Values.multi_user.users }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: adnr-maas
+  namespace: adnr-{{ $.Values.guid }}-{{ .username }}
+type: Opaque
+data:
+  api-key: {{ $.Values.litemaas.apiKey | b64enc | quote }}
+{{- end }}
+{{- end }}

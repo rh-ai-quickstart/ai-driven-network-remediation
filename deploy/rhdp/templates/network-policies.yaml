@@ -1,0 +1,66 @@
+{{- range .Values.multi_user.users }}
+{{- $hub := printf "adnr-%s-%s" $.Values.guid .username }}
+{{- range $ns := list $hub (printf "%s-edge" $hub) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: isolate-seat
+  namespace: {{ $ns }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress: []
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hub-internal
+  namespace: {{ $hub }}
+spec:
+  # Keep the upstream playbook validation Jobs isolated.
+  podSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/component, operator: NotIn, values: [playbook-validation]}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dashboard-routes
+  namespace: {{ $hub }}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/component, operator: In, values: [frontend, ran-frontend]}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              policy-group.network.openshift.io/ingress: ""
+      ports:
+        - {protocol: TCP, port: 8888}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: edge-demo-http
+  namespace: {{ $hub }}-edge
+spec:
+  podSelector:
+    matchLabels: {app: edge-nginx}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $hub }}
+      ports:
+        - {protocol: TCP, port: 8080}
+{{- end }}

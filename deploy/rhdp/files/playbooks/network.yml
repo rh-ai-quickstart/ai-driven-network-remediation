@@ -36,8 +36,9 @@
             metadata:
               annotations:
                 kubectl.kubernetes.io/restartedAt: "{{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}"
-        capacity:
-          replicas: "{{ [before.json.spec.replicas | int, 3] | max }}"
+        # Build the replicas field inside the dictionary so Ansible 2.16 keeps it an integer.
+        capacity: "{{ memory_increase | combine({'replicas': [before.json.spec.replicas | int, 3] | max}) }}"
+        memory_increase:
           template:
             spec:
               containers:

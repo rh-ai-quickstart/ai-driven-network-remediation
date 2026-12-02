@@ -1,0 +1,14 @@
+{{- if not .Values.bases.rhoai }}{{ fail "Select the OpenShift AI base workload." }}{{ end }}
+{{- if not .Values.bases.aap }}{{ fail "Select the Ansible Automation Platform base workload." }}{{ end }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .Values.guid) }}{{ fail "A DNS-compatible FSC guid is required." }}{{ end }}
+{{- $users := .Values.multi_user.users }}
+{{- if or (empty $users) (ne (len $users) (int .Values.user.count)) }}{{ fail "Select Shared Clusters and provide the matching numbered users and user.count." }}{{ end }}
+{{- range $index, $seat := $users }}
+  {{- if ne $seat.username (printf "user%d" (add1 $index)) }}{{ fail "Expected the FSC numbered user list starting at user1." }}{{ end }}
+  {{- if gt (len (printf "adnr-%s-%s-bootstrap" $.Values.guid $seat.username)) 63 }}{{ fail "The FSC guid exceeds the AAP Job name limit." }}{{ end }}
+{{- end }}
+{{- if not (and .Values.litemaas.enabled .Values.litemaas.model .Values.litemaas.apiUrl) }}{{ fail "Enable LiteMaaS and supply its model and API URL." }}{{ end }}
+{{- if and (not .Values.existingMaaSSecret) (gt (len $users) 1) }}{{ fail "Multiple learners need a separately provisioned existingMaaSSecret in each hub namespace." }}{{ end }}
+{{- if ne .Values.litemaas.model "llama-scout-17b" }}{{ fail "Select llama-scout-17b in the LiteMaaS model field." }}{{ end }}
+{{- if not (and (hasPrefix "https://" .Values.aap.url) .Values.deployer.domain) }}{{ fail "The CNV AAP base requires the order's HTTPS aap.url and deployer.domain." }}{{ end }}
+{{- if not (and (hasPrefix "https://" .Values.litemaas.apiUrl) .Values.litemaas.apiKey) }}{{ fail "Ansible Lightspeed needs the order's HTTPS LiteMaaS endpoint and API key." }}{{ end }}
