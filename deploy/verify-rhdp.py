@@ -8,6 +8,8 @@ installer make-deploy flags, and seat AAP objects the Showroom depends on.
 """
 from __future__ import annotations
 
+import os
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -18,6 +20,37 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 CHART = ROOT / "deploy/rhdp"
 NAMESPACE = "openshift-gitops"
+
+# Same make-deploy shape install.sh exports for Dedicated FSC (Kind uses AAP mock).
+RHDP_MAKE = (
+    "ENABLE_NETWORK_REMEDIATION=true",
+    "ENABLE_TELCO_ORAN=false",
+    "ENABLE_AAP_MOCK=true",
+    "ENABLE_SERVICENOW_MOCK=true",
+    "ENABLE_LIGHTSPEED=false",
+    "ENABLE_CPU_DEMO=true",
+    "ENABLE_LOKISTACK=false",
+    "CLUSTER_COUNT=1",
+    "EDGE_GITOPS=helm",
+    "NAMESPACE=hub",
+    "EDGE_NAMESPACE=dark-noc-edge",
+    "FRONTEND_AUTH_ENABLED=true",
+    "ROUTES_ENABLED=false",
+    "RELEASE=hub",
+    "SPOKES_GENERATED=/dev/null",
+    "REGISTRY=quay.io/rh-ai-quickstart",
+    "VERSION=0.1.5",
+    "ADNR_LLM_ID=m",
+    "ADNR_LLM_URL=https://maas.example.invalid/v1",
+    "ADNR_LLM_TOKEN=t",
+    "HELM_EXTRA_ARGS="
+    "--set llama-stack.managedByOperator=false "
+    "--set llama-stack.fullnameOverride=llamastack-service "
+    "--set s4.route.enabled=false "
+    "--set kafka.kafka.externalRoute.enabled=false "
+    "--set-string kafka.kafka.storage.storageClass=standard "
+    "--set network.aapCredential.enabled=false",
+)
 
 BASE = {
     "litemaas": {
@@ -196,6 +229,54 @@ class RhdpContractTests(unittest.TestCase):
         env = {e["name"]: e.get("value") for e in job["spec"]["template"]["spec"]["containers"][0]["env"]}
         self.assertEqual(env["RAN_DETECT_URL"], "https://detect.example/v1/detect")
         self.assertEqual(env["RAN_CLASSIFY_URL"], "https://classify.example/v1/classify")
+
+
+class RhdpMakeDryRunTests(unittest.TestCase):
+    """Dry-run the make deploy path FSC's installer Job would invoke."""
+
+    @classmethod
+    def setUpClass(cls):
+        env = {
+            "PATH": os.environ["PATH"],
+            "TMPDIR": tempfile.gettempdir(),
+            "HOME": os.environ.get("HOME", "/tmp"),
+        }
+        result = subprocess.run(
+            ["make", "--no-print-directory", "-n", "helm-install", *RHDP_MAKE],
+            cwd=ROOT,
+            env=env,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0, result.stderr or result.stdout
+        lines = [
+            line
+            for line in result.stdout.replace("\\\n", " ").splitlines()
+            if "helm upgrade --install hub hub/helm" in line
+        ]
+        assert lines, result.stdout
+        cls.helm_line = lines[-1]
+        cls.args = shlex.split(cls.helm_line)
+
+    def test_make_emits_rhdp_helm_overrides(self):
+        joined = " ".join(self.args)
+        self.assertIn("llama-stack.managedByOperator=false", joined)
+        self.assertIn("llama-stack.fullnameOverride=llamastack-service", joined)
+        self.assertIn("network.aapCredential.enabled=false", joined)
+        self.assertIn("s4.route.enabled=false", joined)
+        self.assertIn("kafka.kafka.externalRoute.enabled=false", joined)
+        self.assertIn("global.aapMock.enabled=true", joined)
+        self.assertIn("global.frontendAuth.enabled=true", joined)
+        self.assertIn("network.edgeRbac.enabled=", joined)
+
+    def test_installer_script_matches_dry_run_contract(self):
+        # Live FSC uses real AAP; Kind smoke uses mock. Both must disable the
+        # org-1 credential hook and run Llama Stack as a Deployment.
+        script = (CHART / "files/install.sh").read_text()
+        self.assertIn("network.aapCredential.enabled=false", script)
+        self.assertIn("llama-stack.managedByOperator=false", script)
+        self.assertIn("make --silent deploy", script)
 
 
 if __name__ == "__main__":

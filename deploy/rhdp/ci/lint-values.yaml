@@ -1,0 +1,12 @@
+# Fixture for `helm lint` / CI. Mirrors a valid Dedicated FSC order so render-time
+# validates succeed. Chart defaults alone intentionally fail (empty AAP / model).
+deployer:
+  domain: apps.example.invalid
+litemaas:
+  enabled: true
+  apiUrl: https://maas.example.invalid/v1
+  apiKey: test-key
+  model: llama-scout-17b
+aap:
+  url: https://aap.example.invalid
+  consoleUser: demo-user
