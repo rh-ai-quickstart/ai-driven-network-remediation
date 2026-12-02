@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ran-remediation-results.schema.json",
+  "title": "RAN remediation result (ran-remediation-results topic)",
+  "type": "object",
+  "required": [
+    "timestamp", "incident_id", "zone", "application", "ad_label", "ad_confidence",
+    "root_cause", "remediation_action", "servicenow_ticket", "escalation_reason",
+    "template_name", "job_id", "job_status", "success", "timed_out", "output_summary",
+    "failure_stage", "failure_reason", "total_duration_ms"
+  ],
+  "properties": {
+    "timestamp": {"type": "string", "format": "date-time"},
+    "incident_id": {"type": "string"},
+    "zone": {"type": "string"},
+    "application": {"type": "string"},
+    "ad_label": {"const": "anomalous"},
+    "ad_confidence": {"type": "number", "minimum": 0, "maximum": 1},
+    "root_cause": {"type": "string"},
+    "remediation_action": {"enum": ["launch_template", "escalate"]},
+    "servicenow_ticket": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "ServiceNow incident number when ticket creation succeeds."
+    },
+    "escalation_reason": {"enum": ["manual_category", "unknown_category", null]},
+    "template_name": {"type": "string"},
+    "job_id": {"type": "string"},
+    "job_status": {"type": "string"},
+    "success": {"type": "boolean", "description": "Whether the AAP job succeeded."},
+    "timed_out": {"type": "boolean"},
+    "output_summary": {"type": "string"},
+    "failure_stage": {"type": "string"},
+    "failure_reason": {"type": "string"},
+    "total_duration_ms": {"type": "number", "minimum": 0}
+  },
+  "if": {"properties": {"remediation_action": {"const": "escalate"}}},
+  "then": {
+    "properties": {
+      "escalation_reason": {"type": "string"},
+      "template_name": {"const": ""},
+      "job_id": {"const": ""},
+      "job_status": {"const": ""},
+      "success": {"const": false},
+      "timed_out": {"const": false}
+    },
+    "if": {"properties": {"servicenow_ticket": {"type": "null"}}},
+    "then": {
+      "properties": {
+        "failure_stage": {"const": "servicenow_escalation"},
+        "failure_reason": {"minLength": 1}
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "escalation_reason": {"type": "null"},
+      "servicenow_ticket": {"type": "null"},
+      "template_name": {"minLength": 1}
+    }
+  }
+}

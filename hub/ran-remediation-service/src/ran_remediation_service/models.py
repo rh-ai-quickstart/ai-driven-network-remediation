@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import time
+from typing import Literal
 
 from pydantic import BaseModel, Field
+
+EscalationReason = Literal["manual_category", "unknown_category"]
 
 
 class RemediationState(BaseModel):
@@ -14,6 +17,7 @@ class RemediationState(BaseModel):
     application: str = ""
     ad_label: str = ""
     ad_confidence: float = 0.0
+    ml_confidence: float = 0.0
     root_cause_category: str = "unknown"
     root_cause: str = ""
     recommended_fix: str = ""
@@ -21,6 +25,10 @@ class RemediationState(BaseModel):
     # ── Set by decide node ────────────────────────────────────────
     template_name: str = ""
     extra_vars: dict = Field(default_factory=dict)
+    escalation_reason: EscalationReason | None = None
+
+    # ── Set by escalate node ──────────────────────────────────────
+    servicenow_ticket: str | None = None
 
     # ── Set by remediate node ─────────────────────────────────────
     job_id: str = ""

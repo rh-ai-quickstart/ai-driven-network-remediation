@@ -21,20 +21,21 @@ _ANTENNA_SAMPLE = {
     "application": "File",
     "ad_label": "anomalous",
     "ad_confidence": 0.9995,
+    "ml_confidence": 0.82,
     "root_cause_category": "Antenna Failure",
     "root_cause": "Signal degradation consistent with antenna misalignment.",
     "recommended_fix": "Adjust antenna tilt per vendor guide Section 4.3.2.",
 }
 
-_OUTAGE_SAMPLE = {
+_DOPPLER_SAMPLE = {
     "incident_id": "b9e1f4a2",
     "zone": "C",
     "application": "Twitch",
     "ad_label": "anomalous",
     "ad_confidence": 0.9999,
-    "root_cause_category": "Antenna Failure",
-    "root_cause": "Cell failure detected — outage and restart required.",
-    "recommended_fix": "Run cell recovery procedure.",
+    "root_cause_category": "Doppler Shift (Severe)",
+    "root_cause": "High Doppler spread destabilized the link.",
+    "recommended_fix": "Apply the Doppler shift response.",
 }
 
 _GENERIC_SAMPLE = {
@@ -43,6 +44,7 @@ _GENERIC_SAMPLE = {
     "application": "YouTube",
     "ad_label": "anomalous",
     "ad_confidence": 0.88,
+    "ml_confidence": 0.27,
     "root_cause_category": "unknown",
     "root_cause": "Undetermined anomaly — no specific pattern matched.",
     "recommended_fix": "Check system logs.",
@@ -72,55 +74,46 @@ def _patch_aap(job_id: int, output: str):
 
 @pytest.mark.asyncio
 async def test_graph_successful_remediation():
-    graph = build_graph()
-
     with (
         _patch_aap(10, "ok=2 changed=1"),
-        patch("ran_remediation_service.nodes.audit.publish_remediation_record", return_value=0),
+        patch("ran_remediation_service.nodes.escalate._invoke_tool", new_callable=AsyncMock) as invoke,
+        patch("ran_remediation_service.nodes.audit.publish_remediation_record", return_value=0) as publish,
         patch("ran_remediation_service.nodes.notify.SLACK_ENABLED", False),
     ):
-        result = await graph.ainvoke(_ANTENNA_SAMPLE)
+        result = await build_graph().ainvoke(_DOPPLER_SAMPLE)
 
-    assert result["template_name"] == "ran-cell-recovery"
+    assert result["template_name"] == "ran-doppler-shift-response"
     assert result["success"] is True
     assert result["job_id"] == "10"
+    invoke.assert_not_awaited()
+    publish.assert_called_once()
+    record = publish.call_args.args[0]
+    assert record["remediation_action"] == "launch_template"
+    assert record["servicenow_ticket"] is None
+    assert record["escalation_reason"] is None
+    assert record["success"] is True
 
 
 @pytest.mark.asyncio
-async def test_graph_cell_outage_routes_to_recovery():
+async def test_graph_launches_doppler_response_when_llm_explanation_is_unavailable():
     graph = build_graph()
-
-    with (
-        _patch_aap(20, "cell recovered"),
-        patch("ran_remediation_service.nodes.audit.publish_remediation_record", return_value=0),
-        patch("ran_remediation_service.nodes.notify.SLACK_ENABLED", False),
-    ):
-        result = await graph.ainvoke(_OUTAGE_SAMPLE)
-
-    assert result["template_name"] == "ran-cell-recovery"
-    assert result["success"] is True
-
-
-@pytest.mark.asyncio
-async def test_graph_launches_cell_recovery_when_llm_explanation_is_unavailable():
-    graph = build_graph()
-    enriched = {**_OUTAGE_SAMPLE, "root_cause": "", "recommended_fix": ""}
+    enriched = {**_DOPPLER_SAMPLE, "root_cause": "", "recommended_fix": ""}
     with (
         patch("ran_remediation_service.nodes.remediate.launch_job", new_callable=AsyncMock, return_value=42) as launch,
         patch("ran_remediation_service.nodes.remediate.get_job_status", new_callable=AsyncMock, return_value={
             "status": "successful", "failed": False, "elapsed": 1.0, "finished": "2026-10-22T10:31:00Z",
         }),
-        patch("ran_remediation_service.nodes.remediate.get_job_output", new_callable=AsyncMock, return_value="cell recovered"),
+        patch("ran_remediation_service.nodes.remediate.get_job_output", new_callable=AsyncMock, return_value="Doppler response complete"),
         patch("ran_remediation_service.nodes.audit.publish_remediation_record", return_value=0),
         patch("ran_remediation_service.nodes.notify.SLACK_ENABLED", False),
     ):
         result = await graph.ainvoke(enriched)
 
-    assert result["template_name"] == "ran-cell-recovery"
+    assert result["template_name"] == "ran-doppler-shift-response"
     assert result["job_status"] == "successful"
     assert result["success"] is True
     launch.assert_awaited_once()
-    assert launch.await_args.args[0] == "ran-cell-recovery"
+    assert launch.await_args.args[0] == "ran-doppler-shift-response"
     assert launch.await_args.args[1]["root_cause"] == ""
     assert launch.await_args.args[1]["recommended_fix"] == ""
 
@@ -152,18 +145,81 @@ async def test_graph_launches_interference_mock_job_for_either_low_confidence_la
 
 
 @pytest.mark.asyncio
-async def test_graph_unknown_root_cause_uses_generic_template():
-    graph = build_graph()
-
+@pytest.mark.parametrize(
+    ("anomaly", "reason", "priority"),
+    [(_ANTENNA_SAMPLE, "manual_category", 2), (_GENERIC_SAMPLE, "unknown_category", 3)],
+)
+async def test_graph_escalates_to_servicenow_without_launching_aap(anomaly, reason, priority):
     with (
-        _patch_aap(30, "generic ok"),
-        patch("ran_remediation_service.nodes.audit.publish_remediation_record", return_value=0),
+        patch("ran_remediation_service.nodes.remediate.launch_job", new_callable=AsyncMock) as launch,
+        patch(
+            "ran_remediation_service.nodes.escalate._invoke_tool",
+            new_callable=AsyncMock,
+            return_value={"success": True, "ticket_number": "INC0010001"},
+        ) as invoke,
+        patch("ran_remediation_service.nodes.escalate.SERVICENOW_ASSIGNMENT_GROUP", "RAN-NOC"),
+        patch("ran_remediation_service.nodes.audit.publish_remediation_record", return_value=0) as publish,
         patch("ran_remediation_service.nodes.notify.SLACK_ENABLED", False),
     ):
-        result = await graph.ainvoke(_GENERIC_SAMPLE)
+        result = await build_graph().ainvoke(anomaly)
 
-    assert result["template_name"] == "ran-generic-remediation"
-    assert result["success"] is True
+    launch.assert_not_awaited()
+    invoke.assert_awaited_once()
+    tool, args = invoke.await_args.args
+    assert tool == "create_incident"
+    category, app, zone = (anomaly[key] for key in ("root_cause_category", "application", "zone"))
+    assert args["short_description"] == f"[AI-NOC][RAN] {category} – {app} in {zone}"
+    assert args["subcategory"] == "RAN"
+    assert args["assignment_group"] == "RAN-NOC"
+    assert args["priority"] == priority
+    assert anomaly["root_cause"] in args["description"]
+    assert anomaly["recommended_fix"] in args["description"]
+    assert f"Escalation Reason: {reason}" in args["description"]
+    assert f"Zone: {zone}" in args["description"]
+    assert f"Application: {app}" in args["description"]
+    assert f"Anomaly Detection Confidence: {anomaly['ad_confidence']}" in args["description"]
+    assert f"RCA Confidence: {anomaly['ml_confidence']}" in args["description"]
+
+    assert result["servicenow_ticket"] == "INC0010001"
+    publish.assert_called_once()
+    record = publish.call_args.args[0]
+    assert record["remediation_action"] == "escalate"
+    assert record["escalation_reason"] == reason
+    assert record["servicenow_ticket"] == "INC0010001"
+    assert record["template_name"] == ""
+    assert record["job_id"] == ""
+    assert record["success"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool_result",
+    [
+        {"return_value": {"success": False, "error": "ServiceNow unavailable"}},
+        {"side_effect": RuntimeError("ServiceNow unavailable")},
+    ],
+)
+async def test_graph_audits_a_servicenow_failure_and_continues_to_notify(tool_result):
+    with (
+        patch("ran_remediation_service.nodes.remediate.launch_job", new_callable=AsyncMock) as launch,
+        patch("ran_remediation_service.nodes.escalate._invoke_tool", new_callable=AsyncMock, **tool_result),
+        patch("ran_remediation_service.nodes.audit.publish_remediation_record", return_value=0) as publish,
+        patch("ran_remediation_service.nodes.notify.SLACK_ENABLED", True),
+        patch("ran_remediation_service.nodes.notify.SLACK_BOT_TOKEN", "test"),
+        patch("ran_remediation_service.nodes.notify.WebClient") as slack_client,
+    ):
+        await build_graph().ainvoke(_ANTENNA_SAMPLE)
+
+    launch.assert_not_awaited()
+    slack_client.return_value.chat_postMessage.assert_called_once()
+    publish.assert_called_once()
+    record = publish.call_args.args[0]
+    assert record["remediation_action"] == "escalate"
+    assert record["escalation_reason"] == "manual_category"
+    assert record["servicenow_ticket"] is None
+    assert record["failure_stage"] == "servicenow_escalation"
+    assert record["failure_reason"] == "ServiceNow unavailable"
+    assert record["success"] is False
 
 
 @pytest.mark.asyncio
@@ -183,12 +239,12 @@ async def test_graph_failed_remediation_still_audits():
         ),
         patch("ran_remediation_service.nodes.notify.SLACK_ENABLED", False),
     ):
-        result = await graph.ainvoke(_ANTENNA_SAMPLE)
+        result = await graph.ainvoke(_DOPPLER_SAMPLE)
 
     assert result["success"] is False
     assert len(audited) == 1
     assert audited[0]["success"] is False
-    assert audited[0]["incident_id"] == "a3f7c2d1"
+    assert audited[0]["incident_id"] == _DOPPLER_SAMPLE["incident_id"]
 
 
 # ── Audit publish coverage ──────────────────────────────────────────────────
@@ -201,8 +257,8 @@ def _audit_state():
         application="File",
         ad_label="anomalous",
         ad_confidence=0.9995,
-        root_cause="antenna misalignment",
-        template_name="ran-cell-recovery",
+        root_cause="high Doppler spread",
+        template_name="ran-doppler-shift-response",
         job_id="7",
         job_status="successful",
         success=True,
@@ -217,7 +273,7 @@ def test_build_audit_payload_fields():
     assert payload["zone"] == "A"
     assert payload["application"] == "File"
     assert payload["success"] is True
-    assert payload["template_name"] == "ran-cell-recovery"
+    assert payload["template_name"] == "ran-doppler-shift-response"
 
 
 def test_publish_remediation_record_calls_kafka():

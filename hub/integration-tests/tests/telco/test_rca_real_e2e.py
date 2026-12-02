@@ -63,17 +63,16 @@ if SCENARIO == "high_congestion_gradual":
         "class_index": 8,
     }
 TEMPLATES = {
-    "Antenna Failure": "ran-cell-recovery",
     "Co-Channel Interference (Mild)": "ran-interference-mitigation",
     "Co-Channel Interference (Severe)": "ran-severe-interference-mitigation",
-    "Faulty RF Filters (Temporal)": "ran-rf-filter-response",
     "Doppler Shift (Severe)": "ran-doppler-shift-response",
     "Faulty Handover Algorithm (Too Frequent)": "ran-handover-stabilization",
     "Buffer Overflow (Gradual Buildup)": "ran-buffer-relief",
-    "Resource Allocation Bugs": "ran-resource-allocation-correction",
     "High Network Congestion (Gradual Buildup)": "ran-load-balance",
     "High Network Congestion (Sudden Spike)": "ran-sudden-congestion-relief",
 }
+
+MANUAL_CATEGORIES = {"Antenna Failure", "Faulty RF Filters (Temporal)", "Resource Allocation Bugs"}
 
 
 def _rca_exec(*command: str) -> str:
@@ -244,7 +243,6 @@ def test_pinned_fixture_reaches_chat_in_expected_guidance_mode(ran_chatbot_clien
     assert anomaly["root_cause_category"] == PINNED_RCA_PREDICTION["class"]
     if "confidence" in PINNED_RCA_PREDICTION:
         assert confidence == pytest.approx(PINNED_RCA_PREDICTION["confidence"], abs=1e-4)
-    assert anomaly["root_cause_category"] in TEMPLATES
     assert anomaly["root_cause_category"] == fixture["anomaly_class"]
     assert anomaly["root_cause"]
     assert anomaly["recommended_fix"]
@@ -271,19 +269,15 @@ def test_pinned_fixture_reaches_chat_in_expected_guidance_mode(ran_chatbot_clien
                 break
             time.sleep(5)
     assert remediation is not None, f"incident {incident_id} did not reach remediation"
-    assert remediation["template_name"] == TEMPLATES[anomaly["root_cause_category"]]
-    if anomaly["root_cause_category"] == "Antenna Failure":
-        assert remediation["template_name"] == "ran-cell-recovery"
-    if anomaly["root_cause_category"] == "Co-Channel Interference (Mild)":
-        assert remediation["template_name"] == "ran-interference-mitigation"
-    if anomaly["root_cause_category"] == "Co-Channel Interference (Severe)":
-        assert remediation["template_name"] == "ran-severe-interference-mitigation"
-    if SCENARIO == "rf_filter_fault":
-        assert remediation["template_name"] == "ran-rf-filter-response"
-        assert remediation["job_status"] == "successful"
-        assert "RF filter response" in remediation["output_summary"]
-        assert "no RAN device changed" in remediation["output_summary"]
-        assert "changed=0" in remediation["output_summary"]
+    category = anomaly["root_cause_category"]
+    if category in MANUAL_CATEGORIES:
+        assert remediation["escalation_reason"] == "manual_category"
+        assert remediation["servicenow_ticket"], remediation["failure_reason"]
+        assert remediation["template_name"] == ""
+        assert remediation["job_id"] == ""
+        assert remediation["success"] is False
+    else:
+        assert remediation["template_name"] == TEMPLATES[category]
     if SCENARIO == "doppler_shift_severe":
         assert remediation["template_name"] == "ran-doppler-shift-response"
         assert remediation["job_status"] == "successful"
@@ -300,13 +294,6 @@ def test_pinned_fixture_reaches_chat_in_expected_guidance_mode(ran_chatbot_clien
         assert remediation["template_name"] == "ran-buffer-relief"
         assert remediation["job_status"] == "successful"
         assert "queue drain" in remediation["output_summary"]
-        assert "simulation successful" in remediation["output_summary"]
-        assert "no RAN device changed" in remediation["output_summary"]
-        assert "changed=0" in remediation["output_summary"]
-    if SCENARIO == "resource_allocation_bugs":
-        assert remediation["template_name"] == "ran-resource-allocation-correction"
-        assert remediation["job_status"] == "successful"
-        assert "PRB allocation correction" in remediation["output_summary"]
         assert "simulation successful" in remediation["output_summary"]
         assert "no RAN device changed" in remediation["output_summary"]
         assert "changed=0" in remediation["output_summary"]
@@ -335,8 +322,6 @@ def test_pinned_fixture_reaches_chat_in_expected_guidance_mode(ran_chatbot_clien
     assert joined["remediation_job_status"] == remediation["job_status"]
     assert joined["remediation_status"] == ("completed" if remediation["success"] else "failed")
     assert joined["root_cause_category"] == anomaly["root_cause_category"]
-    if SCENARIO == "rf_filter_fault":
-        assert joined["remediation_output_summary"] == remediation["output_summary"]
     if SCENARIO == "doppler_shift_severe":
         assert joined["remediation_template_name"] == "ran-doppler-shift-response"
         assert joined["remediation_output_summary"] == remediation["output_summary"]
@@ -346,11 +331,6 @@ def test_pinned_fixture_reaches_chat_in_expected_guidance_mode(ran_chatbot_clien
     if SCENARIO == "buffer_overflow":
         assert joined["incident_id"] == incident_id
         assert joined["remediation_template_name"] == "ran-buffer-relief"
-        assert joined["remediation_job_id"] == remediation["job_id"]
-        assert joined["remediation_output_summary"] == remediation["output_summary"]
-    if SCENARIO == "resource_allocation_bugs":
-        assert joined["incident_id"] == incident_id
-        assert joined["remediation_template_name"] == "ran-resource-allocation-correction"
         assert joined["remediation_job_id"] == remediation["job_id"]
         assert joined["remediation_output_summary"] == remediation["output_summary"]
     if SCENARIO in {"high_congestion_gradual", "high_congestion_sudden"}:
@@ -384,6 +364,7 @@ def test_pinned_fixture_reaches_chat_in_expected_guidance_mode(ran_chatbot_clien
         "root_cause": anomaly["root_cause"],
         "recommended_fix": anomaly["recommended_fix"],
         "remediation_template": remediation["template_name"],
+        "servicenow_ticket": remediation["servicenow_ticket"],
         "chat_reply": reply,
         "rca_instance": rca_instance,
         "invalid_incident_id": invalid_id,
