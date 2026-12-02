@@ -1127,6 +1127,20 @@ multi-cluster-template-tests: helm-depend
 	fi
 	cd hub/integration-tests && uv sync && uv run pytest tests/multi_cluster/ -v
 
+# Offline RHDP / Dedicated FSC contract tests (no cluster, no AAP controller).
+.PHONY: rhdp-contract-tests
+rhdp-contract-tests:
+	helm lint deploy/rhdp
+	bash -n deploy/rhdp/files/install.sh
+	@command -v shellcheck >/dev/null 2>&1 && shellcheck -x deploy/rhdp/files/install.sh || \
+		echo "SKIP: shellcheck not installed"
+	python3 deploy/test-aap.py -q
+	@if command -v uv >/dev/null 2>&1; then \
+		uv run --script deploy/verify-rhdp.py -q; \
+	else \
+		python3 deploy/verify-rhdp.py -q; \
+	fi
+
 # Use the same test runner for the profile-specific and combined entry points.
 TEST_NETWORK ?= $(ENABLE_NETWORK_REMEDIATION)
 TEST_TELCO ?= $(ENABLE_TELCO_ORAN)

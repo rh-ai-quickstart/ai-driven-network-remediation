@@ -44,3 +44,24 @@ jobs:
         run: make multi-cluster-template-tests
         env:
           SKIP_OC_CHECK: "1"
+
+  rhdp-contract-tests:
+    name: RHDP contract tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.16.4
+
+      - name: Install ShellCheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+
+      - name: Run RHDP contract tests
+        run: make rhdp-contract-tests

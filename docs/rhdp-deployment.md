@@ -93,6 +93,20 @@ The FSC role accepts extra Helm values, but we have not confirmed that the order
 
 ## Verification
 
+### CI gates (every PR)
+
+`make rhdp-contract-tests` (workflow **RHDP contract tests**) runs offline:
+
+- `helm lint` / `helm template` for Dedicated FSC values
+- Reject Shared orders, missing `aap.url`, incomplete RAN, missing model
+- Assert bootstrap → installer → provision sync waves and seat AAP objects
+- Assert `install.sh` keeps `make deploy`, `ENABLE_AAP_MOCK=false`, Lightspeed, and `network.aapCredential.enabled=false`
+- AAP bootstrap/provision unit tests (`deploy/test-aap.py`) and ShellCheck on `install.sh`
+
+That suite does **not** stand up Kind, OpenShift, or a real controller. Network/Telco Kind e2e workflows still cover general `make deploy` health; they are not an RHDP order simulation.
+
+### Live RHDP order (manual / release)
+
 Record the revision and results for each live order:
 
 - [ ] The order accepts the repository and path (AAP base + LiteMaaS), and the `field-content` Application syncs.
