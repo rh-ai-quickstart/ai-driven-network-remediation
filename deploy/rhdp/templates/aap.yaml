@@ -1,7 +1,133 @@
-{{- $seat := .Values.app.namespace }}
+{{- /*
+Seat AAP for RHDP: namespaces, narrow target RBAC, Lightspeed Route, bootstrap
+and provision Jobs. App install stays in make deploy (hub/edge charts).
+
+network.aapCredential is disabled in install.sh so the quickstart org-1
+credential hook does not double-seed Gitea/templates alongside provision.py.
+Hub→Lightspeed NetworkPolicy comes from the network chart; this file only
+adds openshift-ingress peers for the public Route.
+*/ -}}
+{{- $hub := .Values.app.namespace }}
+{{- $edge := .Values.app.edgeNamespace }}
+{{- $seat := $hub }}
 {{- $setup := printf "%s-aap-setup" $seat }}
 {{- $model := "adnr-lightspeed" }}
 {{- $aapUrl := include "adnr-rhdp.aapUrl" . }}
+{{- range $ns := list $hub $edge }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels:
+    {{- include "adnr-rhdp.labels" $ | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+{{- end }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: adnr-aap-target
+  namespace: {{ $hub }}
+  labels:
+    {{- include "adnr-rhdp.labels" . | nindent 4 }}
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: adnr-aap-target
+  namespace: {{ $hub }}
+  labels:
+    {{- include "adnr-rhdp.labels" . | nindent 4 }}
+  annotations:
+    kubernetes.io/service-account.name: adnr-aap-target
+    argocd.argoproj.io/sync-wave: "-1"
+type: kubernetes.io/service-account-token
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: adnr-ran-state
+  namespace: {{ $edge }}
+  labels:
+    {{- include "adnr-rhdp.labels" . | nindent 4 }}
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: adnr-aap-target
+  namespace: {{ $edge }}
+  labels:
+    {{- include "adnr-rhdp.labels" . | nindent 4 }}
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [edge-nginx, microservice-b]
+    verbs: [get, patch, watch]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [adnr-ran-state]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: adnr-aap-target
+  namespace: {{ $edge }}
+  labels:
+    {{- include "adnr-rhdp.labels" . | nindent 4 }}
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: adnr-aap-target
+subjects:
+  - kind: ServiceAccount
+    name: adnr-aap-target
+    namespace: {{ $hub }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: aap-project-sync
+  namespace: {{ $hub }}
+  labels:
+    {{- include "adnr-rhdp.labels" . | nindent 4 }}
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
+spec:
+  podSelector:
+    matchLabels: {app: gitea}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: aap}
+      ports: [{protocol: TCP, port: 3000}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cpu-exercise
+  namespace: {{ $edge }}
+  labels:
+    {{- include "adnr-rhdp.labels" . | nindent 4 }}
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/instance: cpu}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app.kubernetes.io/instance: cpu}}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ $hub }}}
+      ports: [{protocol: TCP, port: 8080}]
+---
 apiVersion: v1
 kind: Secret
 metadata:
@@ -28,12 +154,15 @@ metadata:
     {{- include "adnr-rhdp.labels" . | nindent 4 }}
   annotations:
     haproxy.router.openshift.io/timeout: 185s
+    argocd.argoproj.io/sync-wave: "-1"
 spec:
   host: adnr-lightspeed.{{ .Values.deployer.domain }}
   path: /v1/query
   to: {kind: Service, name: aap-lightspeed-chatbot-api}
   tls: {termination: reencrypt, insecureEdgeTerminationPolicy: None}
 ---
+# Ingress peers for the Route. Hub→Lightspeed is allow-*-to-lightspeed from
+# hub/helm/charts/network/templates/lightspeed-networkpolicy.yaml.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -41,13 +170,13 @@ metadata:
   namespace: aap
   labels:
     {{- include "adnr-rhdp.labels" . | nindent 4 }}
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
 spec:
   podSelector:
     matchLabels: {app.kubernetes.io/component: ansible-lightspeed-chatbot-api}
   policyTypes: [Ingress]
   ingress:
     - from:
-        - podSelector: {}
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-ingress}}
       ports: [{port: 8443, protocol: TCP}]
 ---
@@ -67,7 +196,6 @@ metadata:
   namespace: aap
   labels:
     {{- include "adnr-rhdp.labels" . | nindent 4 }}
-  # AAP identities belong to the cluster order and survive a Showroom reinstall.
   annotations:
     argocd.argoproj.io/sync-wave: "-1"
     argocd.argoproj.io/sync-options: Prune=false,Delete=false

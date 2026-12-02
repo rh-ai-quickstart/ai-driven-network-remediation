@@ -2,6 +2,7 @@ apiVersion: v2
 name: adnr-rhdp
 description: >-
   Red Hat Demo Platform (Field Sourced Content) entry point. Runs the
-  quickstart's own `make deploy` from an in-cluster Job.
+  quickstart's own `make deploy` from an in-cluster Job, plus seat-scoped
+  AAP bootstrap/provision. Does not re-ship hub/edge charts.
 type: application
-version: 0.1.0
+version: 0.1.1
