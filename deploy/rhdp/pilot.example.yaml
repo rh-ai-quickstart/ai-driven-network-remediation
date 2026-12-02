@@ -2,7 +2,7 @@
 guid: demo
 gitops:
   repoURL: https://github.com/ccamacho/ai-driven-network-remediation.git
-  revision: rhdp-deploy
+  revision: rhdp-integrated
   path: deploy/rhdp
 quickstart:
   repoURL: ""
