@@ -5,7 +5,9 @@ VERSION         ?= 0.1.5
 ARCH            ?= linux/amd64
 NAMESPACE       ?= hub
 EDGE_NAMESPACE  ?= dark-noc-edge
-# Optional prefix for cluster-scoped RBAC names (shared clusters).
+# Optional cosmetic prefix for a few ClusterRole(Binding) names only.
+# Not multi-tenant isolation: namespaces, Secrets, Routes and Helm releases
+# stay unprefixed. RHDP rejects Shared (multi_user) clusters.
 CLUSTER_RESOURCE_PREFIX ?=
 DEMO_WORKLOAD   ?= edge-nginx
 RELEASE         ?= hub
@@ -839,8 +841,6 @@ edge-rbac-teardown:
 	# The setup Job's own RBAC are Helm hooks, which helm uninstall leaves behind.
 	oc delete clusterrolebinding $(CLUSTER_RESOURCE_PREFIX)hub-edge-rbac-$(NAMESPACE) --ignore-not-found
 	oc delete clusterrole $(CLUSTER_RESOURCE_PREFIX)hub-edge-rbac-$(NAMESPACE) --ignore-not-found
-	oc delete clusterrolebinding hub-edge-rbac-hub --ignore-not-found
-	oc delete clusterrole hub-edge-rbac-hub --ignore-not-found
 	oc delete secret noc-openshift-edge-kubeconfig -n $(NAMESPACE) --ignore-not-found
 
 # ══════════════════════════════════════════════════════════════════════

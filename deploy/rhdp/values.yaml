@@ -58,7 +58,8 @@ app:
   # Require an OpenShift login on the dashboards. Their demo buttons trigger
   # workflows, so keep this on for RHDP.
   frontendAuth: true
-  # Optional prefix for cluster-scoped RBAC names, for shared clusters.
+  # Optional cosmetic prefix for a few ClusterRole(Binding) names only.
+  # Not multi-tenant isolation; the chart rejects Shared (multi_user) orders.
   clusterResourcePrefix: ""
   # Storage class for Kafka. Empty uses the cluster's default class.
   kafkaStorageClass: ""

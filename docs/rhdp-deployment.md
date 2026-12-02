@@ -2,7 +2,7 @@
 
 This repository can be ordered through the **OpenShift Field Sourced Content (FSC)** catalog item. FSC deploys the application from `deploy/rhdp/`. It can also deploy a Showroom lab guide from the repository root, as described in [field-sourced-content-template PR #5](https://github.com/rhpds/field-sourced-content-template/pull/5). The application does not depend on a guide.
 
-> **Status:** an earlier revision, based on upstream `3f01a9a`, was verified on OpenShift 4.22.13 with an FSC-style Argo CD `Application` (Network only, mocks, a self-hosted model): install, second sync, and recovery from a forced kill during a Helm upgrade. **The current branch (real AAP + Lightspeed on `deploy/rhdp`) has not been verified on a cluster or through an RHDP order.** See [Verification](#verification). Demo decisions can vary between runs with a small model.
+> **Status:** an earlier revision, based on upstream `3f01a9a`, was verified on OpenShift 4.22.13 with an FSC-style Argo CD `Application` (Network only, mocks, a self-hosted model): install, second sync, and recovery from a forced kill during a **Helm upgrade**. Recovery from a kill during the **initial install** (`pending-install`) now uninstalls the partial release; that path has not been live-verified. **The current branch (real AAP + Lightspeed on `deploy/rhdp`) has not been verified on a cluster or through an RHDP order.** See [Verification](#verification). Demo decisions can vary between runs with a small model.
 
 RHDP supports cluster provisioning and some core workloads. The automation in this repository is the maintainers' responsibility.
 
@@ -12,7 +12,7 @@ RHDP supports cluster provisioning and some core workloads. The automation in th
 | --- | --- |
 | Catalog item | **Dedicated Clusters**. The chart rejects Shared (multi-user) clusters. |
 | Git repository URL | A public repository containing these files |
-| Revision | A tag or full commit SHA for events; a branch while developing |
+| Revision | A tag or branch. A raw commit SHA works on GitHub; other Git hosts often require a ref name |
 | Path | `deploy/rhdp` |
 | Deploy Showroom? | Check only if the repository has a lab guide (`site.yml`, `ui-config.yml`, `content/`) |
 | Prerequisites | A default storage class, LiteMaaS, and the **Ansible Automation Platform** base. OpenShift AI and the Llama Stack operator are **not** required. |

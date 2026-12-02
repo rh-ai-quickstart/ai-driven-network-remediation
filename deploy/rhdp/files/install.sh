@@ -61,6 +61,8 @@ oc get storageclass "${kafka_storage_class}" >/dev/null 2>&1 ||
 echo "Kafka storage class: ${kafka_storage_class}"
 
 # ── Source ────────────────────────────────────────────────────────
+# Prefer a branch or tag. A raw commit SHA works on GitHub (allowAnySHA1InWant)
+# but fails on hosts that only advertise refs (common GitLab/Gitea defaults).
 log "Cloning ${REPO_URL} at ${REPO_REVISION}"
 rm -rf "${SRC}"
 git init --quiet "${SRC}"
@@ -131,19 +133,33 @@ export HELM_EXTRA_ARGS="--set llama-stack.managedByOperator=false --set llama-st
 
 # An attempt killed mid-operation (Job deadline, eviction) leaves its Helm
 # release pending, and every later upgrade then fails with "another operation is
-# in progress". Deleting only the pending revision's record unblocks it without
-# uninstalling anything. This Job is the only intended Helm client.
+# in progress". This Job is the only intended Helm client.
+#
+# pending-upgrade: drop only that revision's secret so the prior successful
+# revision remains and helm upgrade --install can continue.
+# pending-install: resources may already exist with Helm ownership labels, so
+# uninstall the partial release instead of orphaning them.
 recover_release() {
-  local release="$1" namespace="$2" history pending
-  # No history means the release does not exist yet.
-  history=$(helm history "${release}" -n "${namespace}" --max 1 -o json 2>/dev/null) || return 0
-  pending=$(python3 -c 'import json, sys
+  local release="$1" namespace="$2" history status revision rc=0
+  history=$(helm history "${release}" -n "${namespace}" --max 1 -o json 2>/dev/null) || rc=$?
+  if [[ "${rc}" -ne 0 ]]; then
+    echo "helm history ${release} -n ${namespace} exited ${rc}; skipping recovery (missing release or API error)"
+    return 0
+  fi
+  read -r status revision < <(python3 -c 'import json, sys
 last = json.load(sys.stdin)[-1]
-if last["status"].startswith("pending-"):
-    print(last["revision"])' <<<"${history}")
-  [[ -n "${pending}" ]] || return 0
-  echo "Release ${release} in ${namespace} is stuck at revision ${pending}; removing that record"
-  oc delete secret "sh.helm.release.v1.${release}.v${pending}" -n "${namespace}"
+status = last["status"]
+print(status, last["revision"] if status.startswith("pending-") else "")' <<<"${history}")
+  case "${status}" in
+    pending-install)
+      echo "Release ${release} in ${namespace} is stuck at pending-install revision ${revision}; uninstalling"
+      helm uninstall "${release}" -n "${namespace}" --wait
+      ;;
+    pending-upgrade)
+      echo "Release ${release} in ${namespace} is stuck at pending-upgrade revision ${revision}; removing that record"
+      oc delete secret "sh.helm.release.v1.${release}.v${revision}" -n "${namespace}"
+      ;;
+  esac
 }
 
 log "Checking for interrupted Helm releases"
