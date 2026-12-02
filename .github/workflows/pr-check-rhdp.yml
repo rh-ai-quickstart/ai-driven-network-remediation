@@ -1,0 +1,31 @@
+name: RHDP E2E Tests
+
+# Full Kind/DinD e2e for the Dedicated FSC make-deploy shape (same integration
+# suite as Network, with install.sh Helm overrides: Llama Stack Deployment,
+# aapCredential off). Kind still substitutes mock AAP / no Lightspeed.
+#
+# Uses pull_request (not pull_request_target) so this workflow file on the PR
+# branch actually runs before it exists on the default branch. Same-repo PRs
+# still receive secrets; forks do not. Trust gate remains in pr-check-common.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+  schedule:
+    - cron: '0 2 * * *'  # Run daily at 2 AM UTC
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rhdp-e2e-tests:
+    uses: ./.github/workflows/pr-check-common.yml
+    with:
+      suite_name: rhdp
+      enable_network_remediation: true
+      enable_telco_oran: false
+      deploy_profile: rhdp
+      make_target: network-integration-tests
+      run_integration_tests: true
+    secrets: inherit

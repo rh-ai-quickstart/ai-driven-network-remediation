@@ -93,17 +93,25 @@ The FSC role accepts extra Helm values, but we have not confirmed that the order
 
 ## Verification
 
-### CI gates (every PR)
+### CI gates
 
-`make rhdp-contract-tests` (workflow **RHDP contract tests**) runs offline:
+**Offline contract** — `make rhdp-contract-tests` (workflow **RHDP contract tests**) on every PR:
 
-- `helm lint` / `helm template` for Dedicated FSC values
+- `helm lint -f deploy/rhdp/ci/lint-values.yaml` / `helm template` for Dedicated FSC values
 - Reject Shared orders, missing `aap.url`, incomplete RAN, missing model
 - Assert bootstrap → installer → provision sync waves and seat AAP objects
+- Dry-run `make helm-install` with RHDP `HELM_EXTRA_ARGS` and assert the emitted overrides
 - Assert `install.sh` keeps `make deploy`, `ENABLE_AAP_MOCK=false`, Lightspeed, and `network.aapCredential.enabled=false`
 - AAP bootstrap/provision unit tests (`deploy/test-aap.py`) and ShellCheck on `install.sh`
 
-That suite does **not** stand up Kind, OpenShift, or a real controller. Network/Telco Kind e2e workflows still cover general `make deploy` health; they are not an RHDP order simulation.
+**Kind / DinD e2e** — workflow **RHDP E2E Tests** (same cadence as Network/Telco):
+
+- Same Kind/DinD path as Network e2e (`.github/actions/kind`) with `deploy_profile=rhdp`
+- `scripts/ci/rhdp-kind-smoke.sh` runs `make helm-install` with the FSC installer Helm overrides, then asserts `deployment/llamastack-service`, no `aap-credential` Job, and hub/edge readiness
+- Then runs `make network-integration-tests` (MCP, agent, chatbot, Llama Stack toolgroups, vector store) against that RHDP-shaped cluster
+- Kind substitute: AAP mock + Lightspeed off (no controller / OpenShift Routes on Kind)
+
+Network/Telco Kind e2e still cover the default (operator Llama Stack) path. Neither Kind job talks to a real AAP controller; live Showroom validation stays manual.
 
 ### Live RHDP order (manual / release)
 

@@ -1130,10 +1130,15 @@ multi-cluster-template-tests: helm-depend
 # Offline RHDP / Dedicated FSC contract tests (no cluster, no AAP controller).
 .PHONY: rhdp-contract-tests
 rhdp-contract-tests:
-	helm lint deploy/rhdp
+	# Lint with a valid Dedicated fixture. Chart defaults alone call fail (empty
+	# AAP / model) and helm prints those as noisy "Fail:" INFO lines.
+	helm lint deploy/rhdp -f deploy/rhdp/ci/lint-values.yaml
 	bash -n deploy/rhdp/files/install.sh
-	@command -v shellcheck >/dev/null 2>&1 && shellcheck -x deploy/rhdp/files/install.sh || \
-		echo "SKIP: shellcheck not installed"
+	@if command -v shellcheck >/dev/null 2>&1; then \
+		shellcheck -x deploy/rhdp/files/install.sh; \
+	else \
+		echo "SKIP: shellcheck not installed"; \
+	fi
 	python3 deploy/test-aap.py -q
 	@if command -v uv >/dev/null 2>&1; then \
 		uv run --script deploy/verify-rhdp.py -q; \
