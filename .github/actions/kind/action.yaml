@@ -1,14 +1,6 @@
 name: Deploy Kind cluster
 description: Install Kind and create a local Kubernetes cluster
 
-inputs:
-  deploy_profile:
-    description: >
-      Helm deploy shape. "default" matches Network/Telco Kind e2e (operator Llama Stack).
-      "rhdp" applies Dedicated FSC install.sh Helm overrides with AAP mock (no real controller).
-    required: false
-    default: default
-
 runs:
   using: composite
   steps:
@@ -76,10 +68,6 @@ runs:
         if [ "${ENABLE_NETWORK_REMEDIATION:-true}" = "false" ]; then
           HEALER_ENABLED=false
         fi
-        # RHDP installer sets EDGE_HEALER_ENABLED=false; keep edge nginx only.
-        if [ "${{ inputs.deploy_profile }}" = "rhdp" ]; then
-          HEALER_ENABLED=false
-        fi
         make edge-deploy \
           CLUSTER_COUNT=1 \
           EDGE_GITOPS=helm \
@@ -112,8 +100,7 @@ runs:
         rm /tmp/llamastack-image.tar
       shell: bash
 
-    - name: Helm Install (default)
-      if: inputs.deploy_profile != 'rhdp'
+    - name: Helm Install
       run: |
         DETECT_OVERRIDE=""
         if [ -z "${ADNR_DETECT_INFERENCE_URL}" ]; then
@@ -148,11 +135,6 @@ runs:
             ${RCA_READINESS_OVERRIDE}"
       shell: bash
 
-    - name: Helm Install (RHDP-shaped)
-      if: inputs.deploy_profile == 'rhdp'
-      run: bash ./scripts/ci/rhdp-kind-smoke.sh install
-      shell: bash
-
     - name: Wait for Kafka topics to be created
       run: |
         oc wait --for=condition=complete job/kafka-create-topics -n hub --timeout=120s
@@ -165,9 +147,4 @@ runs:
           echo "Waiting for ${label}..."
           oc wait --for=condition=Ready pod -l "app.kubernetes.io/name=${label}" -n hub --timeout=120s
         done
-      shell: bash
-
-    - name: Assert RHDP Kind contract
-      if: inputs.deploy_profile == 'rhdp'
-      run: bash ./scripts/ci/rhdp-kind-smoke.sh assert
       shell: bash

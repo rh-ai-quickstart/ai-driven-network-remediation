@@ -1,0 +1,43 @@
+{{- range .Values.multi_user.users }}
+{{- $hub := printf "adnr-%s-%s" $.Values.guid .username }}
+{{- range $name, $task := dict "ran-ml-service" "detect" "ran-rca-ml-service" "classify" }}
+---
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: {{ $name }}
+  namespace: {{ $hub }}
+  annotations:
+    # The enable-ai hook registers this API during the first parent sync.
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    serving.kserve.io/deploymentMode: RawDeployment
+    sidecar.istio.io/inject: "false"
+spec:
+  predictor:
+    containers:
+      - name: kserve-container
+        image: "{{ $.Values.images.registry }}/noc-ran-ml-service:{{ $.Values.images.tag }}"
+        ports:
+          - name: http
+            containerPort: 8080
+        env:
+          - name: TASK
+            value: {{ $task }}
+          - name: STORAGE_URI
+            value: {{ index $.Values.predictors $task | quote }}
+          - name: MANTIS_MODEL_PATH
+            value: /mnt/models/{{ if eq $task "detect" }}mantis_pretrained_ad.pt{{ else }}mantis_pretrained_rca.pt{{ end }}
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: http
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+          initialDelaySeconds: 120
+        resources:
+          requests: {cpu: 500m, memory: 1Gi}
+          limits: {cpu: "2", memory: 2Gi}
+{{- end }}
+{{- end }}

@@ -27,16 +27,6 @@ on:
         required: false
         default: ''
         type: string
-      deploy_profile:
-        description: Kind Helm shape (default or rhdp).
-        required: false
-        default: default
-        type: string
-      run_integration_tests:
-        description: Run make_target after Kind deploy. Set false for deploy-only smoke (e.g. RHDP).
-        required: false
-        default: true
-        type: boolean
 
 jobs:
   trust-gate:
@@ -97,14 +87,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
         with:
-          # pull_request_target must pin the PR head; pull_request / schedule use the event SHA.
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          allow-unsafe-pr-checkout: ${{ github.event_name == 'pull_request_target' }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          allow-unsafe-pr-checkout: true
 
       - name: Deploy Kind cluster
         uses: ./.github/actions/kind
-        with:
-          deploy_profile: ${{ inputs.deploy_profile }}
         env:
           ADNR_LLM_ID: ${{ vars.ADNR_LLM_ID }}
           ADNR_LLM_URL: ${{ vars.ADNR_LLM_URL }}
@@ -115,11 +102,9 @@ jobs:
           ENABLE_NETWORK_REMEDIATION: ${{ inputs.enable_network_remediation }}
 
       - name: Setup uv
-        if: inputs.run_integration_tests
         uses: astral-sh/setup-uv@v6
 
       - name: Run ${{ inputs.suite_name }} integration tests
-        if: inputs.run_integration_tests
         env:
           ADNR_DETECT_INFERENCE_URL: ${{ inputs.detector_url }}
           ADNR_DETECT_TOKEN: ${{ secrets.ADNR_DETECT_TOKEN }}

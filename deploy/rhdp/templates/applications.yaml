@@ -1,0 +1,112 @@
+{{- $qsRepo := .Values.quickstart.repoURL | default .Values.gitops.repoURL }}
+{{- $qsRev := .Values.quickstart.revision | default .Values.gitops.revision }}
+{{- range .Values.multi_user.users }}
+{{- $hub := printf "adnr-%s-%s" $.Values.guid .username }}
+{{- $edge := printf "%s-edge" $hub }}
+{{- $seat := dict "Values" $.Values "Template" $.Template "Files" $.Files "hub" $hub "edge" $edge }}
+{{- range $name := list "hub" "edge" "mcp" "cpu" }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ $hub }}-{{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: {{ $hub }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: {{ ternary $edge $hub (has $name (list "edge" "cpu")) }}
+  {{- if eq $name "hub" }}
+  sources:
+    - repoURL: {{ required "gitops.repoURL (or quickstart.repoURL) is required" $qsRepo | quote }}
+      path: hub/helm
+      targetRevision: {{ required "gitops.revision (or quickstart.revision) is required" $qsRev | quote }}
+      helm:
+        releaseName: hub
+        values: |
+          {{- tpl ($.Files.Get "files/hub-values.yaml") $seat | nindent 10 }}
+    # Argo CD uses the last source for the Deployment. The hub chart still
+    # owns the Service, run-config ConfigMap and PVC.
+    - repoURL: {{ required "FSC must supply gitops.repoURL" $.Values.gitops.repoURL | quote }}
+      path: {{ printf "%s/llama-stack" (trimSuffix "/" (required "FSC must supply gitops.path" $.Values.gitops.path)) | quote }}
+      targetRevision: {{ required "FSC must supply gitops.revision" $.Values.gitops.revision | quote }}
+      helm:
+        releaseName: hub
+        valuesObject:
+          modelURL: {{ $.Values.litemaas.apiUrl | quote }}
+          modelSecret: {{ $.Values.existingMaaSSecret | default "adnr-maas" | quote }}
+  {{- else }}
+  source:
+    {{- if eq $name "mcp" }}
+    repoURL: {{ $.Values.mcpChart.repository | quote }}
+    chart: mcp-servers
+    targetRevision: {{ $.Values.mcpChart.version | quote }}
+    {{- else }}
+    repoURL: {{ required "gitops.repoURL (or quickstart.repoURL) is required" $qsRepo | quote }}
+    path: {{ ternary "e2e-showcase/cpu-misconfiguration/chart" (printf "%s/helm" $name) (eq $name "cpu") }}
+    targetRevision: {{ required "gitops.revision (or quickstart.revision) is required" $qsRev | quote }}
+    {{- end }}
+    helm:
+      releaseName: {{ $name }}
+      values: |
+        {{- tpl ($.Files.Get (printf "files/%s-values.yaml" $name)) $seat | nindent 8 }}
+  {{- end }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: false
+    syncOptions:
+      - RespectIgnoreDifferences=true
+      - FailOnSharedResource=true
+    retry:
+      limit: 5
+  {{- if eq $name "hub" }}
+  # Offline Helm rendering generates fresh cookie/password values on each sync.
+  ignoreDifferences:
+    {{- range $workload := list "hub-agent-service" "hub-ran-remediation-service" }}
+    - group: apps
+      kind: Deployment
+      name: {{ $workload }}
+      jsonPointers: [/spec/template/metadata/annotations/adnr.io~1aap-credential]
+    {{- end }}
+    - group: ""
+      kind: Secret
+      name: hub-frontend-oauth
+      jsonPointers: [/data/cookie-secret]
+    - group: ""
+      kind: Secret
+      name: hub-ran-frontend-oauth
+      jsonPointers: [/data/cookie-secret]
+    - group: ""
+      kind: Secret
+      name: noc-gitea-secret
+      jsonPointers: [/data/GITEA_ADMIN_PASSWORD, /data/GITEA_TOKEN]
+  {{- else if eq $name "mcp" }}
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      name: mcp-noc-aap
+      jsonPointers: [/spec/template/metadata/annotations/adnr.io~1aap-credential]
+  {{- else if eq $name "cpu" }}
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      name: microservice-b
+      jsonPointers: [/spec/template/spec/containers/0/resources]
+  {{- else if eq $name "edge" }}
+  # Keep the intentional demo mutations during a later Argo sync.
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      name: edge-nginx
+      jsonPointers:
+        - /spec/replicas
+        - /spec/template/spec/containers/0/resources
+        - /spec/template/metadata/annotations/kubectl.kubernetes.io~1restartedAt
+  {{- end }}
+{{- end }}
+{{- end }}

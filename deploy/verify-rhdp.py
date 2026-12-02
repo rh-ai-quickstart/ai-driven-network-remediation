@@ -1,19 +1,15 @@
 # /// script
 # dependencies = ["PyYAML==6.0.3"]
 # ///
-"""Offline contract checks for deploy/rhdp (no cluster, no AAP controller).
-
-Gates the Dedicated FSC wrapper: render-time validation, sync-wave Jobs,
-installer make-deploy flags, and seat AAP objects the Showroom depends on.
-"""
-from __future__ import annotations
-
+"""Render the Shared RHDP FSC parent and its child charts without a cluster."""
+from base64 import b64decode
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
 import os
-import shlex
 import subprocess
 import tempfile
-import unittest
 from pathlib import Path
+from threading import Thread
 
 import yaml
 
@@ -21,263 +17,325 @@ ROOT = Path(__file__).resolve().parents[1]
 CHART = ROOT / "deploy/rhdp"
 NAMESPACE = "openshift-gitops"
 
-# Same make-deploy shape install.sh exports for Dedicated FSC (Kind uses AAP mock).
-RHDP_MAKE = (
-    "ENABLE_NETWORK_REMEDIATION=true",
-    "ENABLE_TELCO_ORAN=false",
-    "ENABLE_AAP_MOCK=true",
-    "ENABLE_SERVICENOW_MOCK=true",
-    "ENABLE_LIGHTSPEED=false",
-    "ENABLE_CPU_DEMO=true",
-    "ENABLE_LOKISTACK=false",
-    "CLUSTER_COUNT=1",
-    "EDGE_GITOPS=helm",
-    "NAMESPACE=hub",
-    "EDGE_NAMESPACE=dark-noc-edge",
-    "FRONTEND_AUTH_ENABLED=true",
-    "ROUTES_ENABLED=false",
-    "RELEASE=hub",
-    "SPOKES_GENERATED=/dev/null",
-    "REGISTRY=quay.io/rh-ai-quickstart",
-    "VERSION=0.1.5",
-    "ADNR_LLM_ID=m",
-    "ADNR_LLM_URL=https://maas.example.invalid/v1",
-    "ADNR_LLM_TOKEN=t",
-    "HELM_EXTRA_ARGS="
-    "--set llama-stack.managedByOperator=false "
-    "--set llama-stack.fullnameOverride=llamastack-service "
-    "--set s4.route.enabled=false "
-    "--set kafka.kafka.externalRoute.enabled=false "
-    "--set-string kafka.kafka.storage.storageClass=standard "
-    "--set network.aapCredential.enabled=false",
-)
 
-BASE = {
-    "litemaas": {
-        "enabled": True,
-        "apiUrl": "https://maas.example.invalid/v1",
-        "apiKey": "test-key",
-        "model": "llama-scout-17b",
-    },
-    "aap": {"url": "https://aap.example.invalid", "consoleUser": "demo-user"},
-    "deployer": {"domain": "apps.example.invalid"},
-}
+def run(*args, cwd=None):
+    return subprocess.check_output(args, cwd=cwd, text=True)
 
 
-def run(*args: str) -> str:
-    return subprocess.check_output(args, text=True, stderr=subprocess.STDOUT)
-
-
-def helm_template(values: dict, *extra: str) -> list[dict]:
-    with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as handle:
-        yaml.safe_dump(values, handle)
-        path = handle.name
-    try:
-        text = run(
-            "helm",
-            "template",
-            "field-content",
-            str(CHART),
-            "-n",
-            NAMESPACE,
-            "-f",
-            path,
-            *extra,
-        )
-    except subprocess.CalledProcessError as exc:
-        raise AssertionError(exc.output) from exc
+def render(name, chart, namespace, values):
+    text = run("helm", "template", name, chart, "-n", namespace, "-f", values)
     return [doc for doc in yaml.safe_load_all(text) if doc]
 
 
-def helm_fails(values: dict, needle: str) -> None:
-    with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as handle:
-        yaml.safe_dump(values, handle)
-        path = handle.name
-    result = subprocess.run(
-        ["helm", "template", "field-content", str(CHART), "-n", NAMESPACE, "-f", path],
-        check=False,
-        capture_output=True,
-        text=True,
+def write_values(path, values):
+    path.write_text(yaml.safe_dump(values))
+    return path
+
+
+def check_seat_access(objects, hub, resources):
+    edge = hub + "-edge"
+    policies = {(o["metadata"]["namespace"], o["metadata"]["name"]): o["spec"]
+                for o in objects if o["kind"] == "NetworkPolicy"}
+    for ns in (hub, edge):
+        default = policies[ns, "isolate-seat"]
+        assert default["podSelector"] == {} and default["ingress"] == []
+    assert policies[hub, "hub-internal"]["ingress"] == [{"from": [{"podSelector": {}}]}]
+    routes = policies[hub, "dashboard-routes"]
+    assert routes["ingress"] == [{
+        "from": [{"namespaceSelector": {"matchLabels": {"policy-group.network.openshift.io/ingress": ""}}}],
+        "ports": [{"protocol": "TCP", "port": 8888}],
+    }]
+    selector = routes["podSelector"]["matchExpressions"][0]
+    for name in ("hub-frontend", "hub-ran-frontend"):
+        pod = resources["Deployment", hub, name]["spec"]["template"]
+        assert pod["metadata"]["labels"][selector["key"]] in selector["values"]
+        assert resources["Service", hub, name]["spec"]["ports"][0]["targetPort"] == 8888
+        oauth = next(container for container in pod["spec"]["containers"] if container["name"] == "oauth-proxy")
+        prefix = "--openshift-sar="
+        review = next(arg.removeprefix(prefix) for arg in oauth["args"] if arg.startswith(prefix))
+        assert json.loads(review) == {"resource": "namespaces", "verb": "get", "resourceName": hub}
+    role = next(o for o in objects if o["kind"] == "Role" and
+                o["metadata"]["namespace"] == edge and o["metadata"]["name"] == "adnr-network-mcp")
+    assert any(rule.get("resourceNames") == ["edge-nginx"] and {"patch", "watch"} <= set(rule["verbs"])
+               for rule in role["rules"] if "deployments" in rule["resources"])
+
+
+def app_sources(app):
+    spec = app["spec"]
+    return spec["sources"] if "sources" in spec else [spec["source"]]
+
+
+def check_seat(objects, namespace, secret_name, temp, charts):
+    project = next(o["spec"] for o in objects if o["kind"] == "AppProject" and o["metadata"]["name"] == namespace)
+    destinations = {d["namespace"] for d in project["destinations"]}
+    assert destinations == {namespace, namespace + "-edge"}
+    apps = [o for o in objects if o["kind"] == "Application" and o["spec"]["project"] == namespace]
+    assert {app_sources(a)[0]["helm"]["releaseName"] for a in apps} == {"edge", "hub", "mcp", "cpu"}
+    resources = {}
+    for app in apps:
+        dest = app["spec"]["destination"]["namespace"]
+        sources = app_sources(app)
+        name = sources[0]["helm"]["releaseName"]
+        assert len(sources) == (2 if name == "hub" else 1)
+        for index, source in enumerate(sources):
+            assert dest in destinations and source["repoURL"] in project["sourceRepos"]
+            assert source["helm"]["releaseName"] == name
+            chart = charts["llama-stack"] if index else charts[name]
+            values = temp / f"{namespace}-{name}-{index}.yaml"
+            helm = source["helm"]
+            if index:
+                assert source["path"].endswith("/llama-stack")
+                write_values(values, helm["valuesObject"])
+            else:
+                values.write_text(helm["values"])
+            assert "offline-test-only" not in values.read_text()
+            rendered = render(name, chart, dest, values)
+            if index:
+                assert len(rendered) == 1
+            for obj in rendered:
+                ns = obj["metadata"].get("namespace", dest)
+                key = (obj["kind"], ns, obj["metadata"]["name"])
+                assert ns == dest
+                assert obj["kind"] not in {"Namespace", "ClusterRole", "ClusterRoleBinding"}, key
+                if index:
+                    # Argo CD keeps the last source when both generate the same resource.
+                    assert key == ("Deployment", namespace, "llamastack-service")
+                    assert key in resources
+                else:
+                    assert key not in resources, key
+                resources[key] = obj
+
+    for mcp in ["openshift", "kafka", "aap", "servicenow"]:
+        for kind in ["Service", "Deployment"]:
+            assert (kind, namespace, "mcp-noc-" + mcp) in resources
+    agent = resources["Deployment", namespace, "hub-agent-service"]
+    agent_env = agent["spec"]["template"]["spec"]["containers"][0]["env"]
+    tools = next(e["value"] for e in agent_env if e["name"] == "ENABLED_MCP_SERVERS")
+    assert set(tools.split(",")) == {"noc-openshift", "noc-kafka", "noc-aap", "noc-servicenow"}
+    ran = resources["Deployment", namespace, "hub-ran-remediation-service"]
+    assert ran["spec"]["template"]["spec"]["containers"][0]["image"] == (
+        "quay.io/rh-ai-quickstart/hub-ran-remediation-service:0.1.5"
     )
-    assert result.returncode != 0, "expected helm template to fail"
-    assert needle in result.stderr or needle in result.stdout, result.stderr or result.stdout
+    def env(name):
+        container = resources["Deployment", namespace, name]["spec"]["template"]["spec"]["containers"][0]
+        return {e["name"]: e.get("value", e.get("valueFrom")) for e in container["env"]}
+
+    runtime = "adnr-aap-access"
+    for deployment in ("hub-ran-remediation-service", "mcp-noc-aap"):
+        assert env(deployment)["AAP_URL"] == "https://aap.example.invalid"
+        assert env(deployment)["AAP_TOKEN"] == {"secretKeyRef": {
+            "name": runtime, "key": "AAP_TOKEN", **({"optional": True} if deployment.startswith("hub-") else {})}}
+    assert ("Deployment", namespace, "aap-mock") not in resources
+    assert ("StatefulSet", namespace, "gitea") in resources
+    assert ("Secret", namespace, "noc-aap-secret") not in resources
+    for component in ("edge-fast-path-runner", "edge-fast-path-watcher"):
+        assert ("Deployment", namespace + "-edge", component) not in resources
+    for deployment, key in (("hub-agent-service", "GRANITE_MODEL_NAME"), ("hub-chatbot-service", "MODEL_NAME"),
+                            ("hub-ran-chatbot-service", "MODEL_NAME"), ("hub-ran-rca-service", "GRANITE_MODEL_NAME")):
+        assert env(deployment)[key] == "adnr-llm/llama-scout-17b", (deployment, key)
+    assert env("hub-agent-service")["LIGHTSPEED_URL"] == "https://adnr-lightspeed-demo.apps.example.invalid"
+    assert env("hub-agent-service")["LIGHTSPEED_VERIFY_SSL"] == "true"
+    assert env("hub-agent-service")["LIGHTSPEED_TOKEN"]["secretKeyRef"] == {"name": runtime, "key": "api_key"}
+    assert env("mcp-noc-aap")["AAP_VERIFY_SSL"] == "true"
+    assert env("mcp-noc-aap")["GITEA_URL"] == "http://gitea:3000"
+    mcp = resources["Deployment", namespace, "mcp-noc-aap"]["spec"]["template"]["spec"]
+    assert any(v.get("secret", {}).get("secretName") == "noc-gitea-secret" for v in mcp["volumes"])
+    assert ("Deployment", namespace + "-edge", "microservice-b") in resources
+    assert ("Deployment", namespace + "-edge", "edge-nginx") in resources
+    kafka = resources["StatefulSet", namespace, "kafka"]["spec"]
+    assert kafka["volumeClaimTemplates"][0]["spec"].get("storageClassName") is None
+    assert all(kind != "LlamaStackDistribution" for kind, _, _ in resources)
+    llama = resources["Deployment", namespace, "llamastack-service"]["spec"]
+    service = resources["Service", namespace, "llamastack-service"]["spec"]
+    assert service["selector"] == llama["selector"]["matchLabels"]
+    assert all(llama["template"]["metadata"]["labels"][k] == v for k, v in service["selector"].items())
+    assert ("PersistentVolumeClaim", namespace, "llama-stack-data") in resources
+    config = resources["ConfigMap", namespace, "run-config"]["data"]["config.yaml"]
+    provider = next(p for p in yaml.safe_load(config)["providers"]["inference"] if p["provider_id"] == "adnr-llm")
+    assert provider["config"]["api_token"] == "${env.ADNR_MAAS_API_KEY}"
+    assert provider["config"]["tls_verify"] is True
+    pods = llama["template"]["spec"]
+    [probe] = pods["initContainers"]
+    assert probe["name"] == "wait-for-models"
+    for container in [probe, *pods["containers"]]:
+        binding = next(e for e in container["env"] if e["name"] == "ADNR_MAAS_API_KEY")
+        assert binding["valueFrom"] == {"secretKeyRef": {"name": secret_name, "key": "api-key"}}
+    assert ("Secret", namespace, secret_name) not in resources
+    predictors = [o for o in objects if o["kind"] == "InferenceService" and o["metadata"]["namespace"] == namespace]
+    consumers = {
+        "detect": ("hub-ran-anomaly-detector", "DETECT_INFERENCE_URL"),
+        "classify": ("hub-ran-rca-service", "CLASSIFY_INFERENCE_URL"),
+    }
+    tasks = set()
+    for obj in predictors:
+        container = obj["spec"]["predictor"]["containers"][0]
+        assert container["image"] == "quay.io/rh-ai-quickstart/noc-ran-ml-service:0.1.5"
+        predictor_env = {e["name"]: e["value"] for e in container["env"]}
+        task = predictor_env["TASK"]
+        tasks.add(task)
+        assert len(predictor_env["STORAGE_URI"].split(":")[-1]) == 40
+        name = obj["metadata"]["name"]
+        port = next(p["containerPort"] for p in container["ports"] if p["name"] == "http")
+        deployment, key = consumers[task]
+        assert env(deployment)[key] == f"http://{name}-predictor:{port}/v1/{task}"
+    assert tasks == set(consumers)
+    check_seat_access(objects, namespace, resources)
+    return len(resources)
 
 
-def by_kind(objects: list[dict], kind: str) -> list[dict]:
-    return [o for o in objects if o.get("kind") == kind]
+def check_ai_bootstrap(objects):
+    def wave(obj):
+        return int(obj["metadata"].get("annotations", {}).get("argocd.argoproj.io/sync-wave", 0))
 
-
-def named(objects: list[dict], kind: str, name: str, namespace: str | None = None) -> dict:
+    jobs = [o for o in objects if o["kind"] == "Job" and o["metadata"]["name"].endswith("-enable-ai")]
+    assert len(jobs) == 1
+    job = jobs[0]
+    assert job["metadata"]["annotations"]["argocd.argoproj.io/hook"] == "Sync"
+    name = job["metadata"]["name"]
+    pod = job["spec"]["template"]["spec"]
+    assert pod["serviceAccountName"] == name
+    assert job["metadata"]["namespace"] == NAMESPACE
+    assert pod["containers"][0]["args"][0].strip() == (CHART / "files/enable-ai.py").read_text().strip()
+    auth = {o["kind"]: o for o in objects if o["metadata"]["name"] == name and o["kind"] != "Job"}
+    assert set(auth) == {"ServiceAccount", "ClusterRole", "ClusterRoleBinding"}
+    assert all(wave(o) < wave(job) for o in auth.values())
+    assert auth["ClusterRoleBinding"]["subjects"] == [{"kind": "ServiceAccount", "namespace": NAMESPACE, "name": name}]
+    assert auth["ClusterRoleBinding"]["roleRef"]["name"] == name
+    assert auth["ClusterRole"]["rules"][0] == {
+        "apiGroups": ["datasciencecluster.opendatahub.io"], "resources": ["datascienceclusters"],
+        "resourceNames": ["default-dsc"], "verbs": ["get", "patch"],
+    }
+    assert auth["ClusterRole"]["rules"][1] == {
+        "nonResourceURLs": ["/apis/serving.kserve.io/v1beta1"], "verbs": ["get"],
+    }
+    assert all(o["kind"] != "DataScienceCluster" for o in objects)
     for obj in objects:
-        if obj.get("kind") != kind or obj["metadata"]["name"] != name:
-            continue
-        if namespace is not None and obj["metadata"].get("namespace") != namespace:
-            continue
-        return obj
-    raise AssertionError(f"missing {kind}/{name}" + (f" in {namespace}" if namespace else ""))
+        if obj["kind"] in ("Application", "InferenceService"):
+            assert wave(obj) > wave(job)
+        if obj["kind"] == "InferenceService":
+            assert obj["metadata"]["annotations"]["argocd.argoproj.io/sync-options"] == "SkipDryRunOnMissingResource=true"
 
 
-def wave(obj: dict) -> int:
-    return int(obj["metadata"].get("annotations", {}).get("argocd.argoproj.io/sync-wave", "0"))
+def check_model_probe(command):
+    requests = []
+    fixture_key = "fixture-seat-key"
+
+    class MaaS(BaseHTTPRequestHandler):
+        def do_GET(self):
+            authenticated = self.headers.get("Authorization") == f"Bearer {fixture_key}"
+            requests.append((self.path, authenticated))
+            # Simulate a late MaaS endpoint, then accept a correctly authenticated retry.
+            status = 503 if len(requests) == 1 else (200 if authenticated else 401)
+            self.send_response(status)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), MaaS) as server:
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            subprocess.run(command, env={
+                **os.environ, "MAAS_URL": f"http://127.0.0.1:{server.server_port}/v1/",
+                "ADNR_MAAS_API_KEY": fixture_key, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1",
+            }, timeout=15, capture_output=True, check=True)
+        finally:
+            server.shutdown()
+            worker.join()
+    assert requests == [("/v1/models", True), ("/v1/models", True)]
+    print("The rendered MaaS probe authenticated and retried after a 503.")
 
 
-class RhdpContractTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        run("helm", "lint", str(CHART))
-        cls.objects = helm_template(BASE)
-        cls.script = named(cls.objects, "ConfigMap", "adnr-installer-script", "adnr-installer")["data"][
-            "install.sh"
-        ]
+def check_aap_order(objects, fixture, seats):
+    assert fixture["aap"]["adminPassword"] not in yaml.safe_dump(objects)
+    model, = [o for o in objects if o["kind"] == "Secret" and "chatbot_model" in o.get("data", {})]
+    assert model["metadata"]["namespace"] == "aap"
+    assert {k: b64decode(v).decode() for k, v in model["data"].items()} == {
+        "chatbot_model": "llama-scout-17b", "chatbot_token": fixture["litemaas"]["apiKey"],
+        "chatbot_url": fixture["litemaas"]["apiUrl"], "chatbot_llm_provider_type": "rhoai_vllm"}
+    parent = {(o["kind"], o["metadata"].get("namespace"), o["metadata"]["name"]): o for o in objects}
+    for username in seats:
+        ns = f"adnr-demo-{username}"
+        viewer = parent["Role", ns, "aap-console-viewer"]
+        assert viewer["rules"] == [{"apiGroups": [""], "resources": ["secrets"],
+                                    "resourceNames": ["adnr-aap-console"], "verbs": ["get"]}]
+        assert parent["RoleBinding", ns, "aap-console-viewer"]["subjects"][0]["name"] == username
+        assert parent["Job", "aap", ns + "-bootstrap"]["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"] == "0"
+        job = parent["Job", ns, ns + "-provision"]
+        assert job["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"] == "2"
+        assert job["spec"]["template"]["spec"]["automountServiceAccountToken"] is False
+        assert "aap-admin-credentials" not in yaml.safe_dump([o for o in objects if o["metadata"].get("namespace") == ns])
 
-    def test_rejects_shared_and_incomplete_orders(self):
-        helm_fails({**BASE, "multi_user": {"users": [{"username": "user1"}]}}, "Shared")
-        bad = {**BASE, "aap": {"url": ""}}
-        helm_fails(bad, "aap.url")
-        half = {
-            **BASE,
-            "ran": {"detectUrl": "https://detect.example/v1/detect", "classifyUrl": ""},
-        }
-        helm_fails(half, "ran.detectUrl")
-        no_maas = {
-            "aap": BASE["aap"],
-            "deployer": BASE["deployer"],
-            "litemaas": {"enabled": False},
-            "llm": {"url": "", "id": "", "token": ""},
-        }
-        helm_fails(no_maas, "language model")
 
-    def test_sync_waves_run_bootstrap_install_then_provision(self):
-        jobs = {j["metadata"]["name"]: j for j in by_kind(self.objects, "Job")}
-        self.assertEqual(
-            set(jobs),
-            {"hub-aap-bootstrap", "adnr-installer", "hub-aap-provision"},
+def main(temp):
+    # Build the same clean hub tree Argo gets. Never borrow local subcharts.
+    for key in ["CACHE", "CONFIG", "DATA"]:
+        os.environ[f"HELM_{key}_HOME"] = str(temp / key.lower())
+    fixture_path = CHART / "pilot.example.yaml"
+    fixture = yaml.safe_load(fixture_path.read_text())
+    one = render("field-content", CHART, NAMESPACE, fixture_path)
+    for setting, message in [
+        ("bases.aap=false", "Select the Ansible Automation Platform base workload"),
+        ("litemaas.model=wrong-model", "llama-scout-17b"),
+    ]:
+        rejected = subprocess.run(
+            ["helm", "template", "field-content", CHART, "-f", fixture_path, "--set", setting],
+            capture_output=True, text=True,
         )
-        self.assertEqual(wave(jobs["hub-aap-bootstrap"]), 0)
-        self.assertEqual(wave(jobs["adnr-installer"]), 2)
-        self.assertEqual(wave(jobs["hub-aap-provision"]), 3)
-        self.assertLess(wave(named(self.objects, "Namespace", "hub")), wave(jobs["hub-aap-bootstrap"]))
-
-    def test_installer_keeps_make_deploy_as_source_of_truth(self):
-        job = named(self.objects, "Job", "adnr-installer", "adnr-installer")
-        env = {e["name"]: e.get("value") for e in job["spec"]["template"]["spec"]["containers"][0]["env"]}
-        self.assertEqual(env["AAP_URL"], "https://aap.example.invalid")
-        self.assertEqual(env["DEPLOYER_DOMAIN"], "apps.example.invalid")
-        self.assertEqual(env["APP_IMAGE_VERSION"], "0.1.5")
-        self.assertEqual(env["APP_IMAGE_REGISTRY"], "quay.io/rh-ai-quickstart")
-        self.assertIn("make --silent deploy", self.script)
-        self.assertIn("ENABLE_AAP_MOCK=false", self.script)
-        self.assertIn("AAP_SECRET_NAME=adnr-aap-access", self.script)
-        self.assertIn("ENABLE_LIGHTSPEED=true", self.script)
-        self.assertIn("ENABLE_CPU_DEMO=true", self.script)
-        self.assertIn("llama-stack.managedByOperator=false", self.script)
-        self.assertIn("network.aapCredential.enabled=false", self.script)
-        self.assertIn("pending-install", self.script)
-        self.assertIn("helm uninstall", self.script)
-
-    def test_installer_is_cluster_admin_on_dedicated_only(self):
-        binding = named(self.objects, "ClusterRoleBinding", "adnr-installer-cluster-admin")
-        self.assertEqual(binding["roleRef"]["name"], "cluster-admin")
-        self.assertEqual(
-            binding["subjects"],
-            [{"kind": "ServiceAccount", "name": "adnr-installer", "namespace": "adnr-installer"}],
-        )
-
-    def test_seat_aap_objects_for_showroom(self):
-        named(self.objects, "Secret", "adnr-aap-access", "hub")
-        named(self.objects, "Secret", "adnr-aap-console", "hub")
-        named(self.objects, "Secret", "adnr-aap-target", "hub")
-        named(self.objects, "Secret", "adnr-lightspeed", "aap")
-        route = named(self.objects, "Route", "adnr-lightspeed", "aap")
-        self.assertEqual(route["spec"]["host"], "adnr-lightspeed.apps.example.invalid")
-        self.assertEqual(route["spec"]["path"], "/v1/query")
-        named(self.objects, "RoleBinding", "aap-console-viewer", "hub")
-        provision = named(self.objects, "ConfigMap", "hub-aap-provision", "hub")
-        self.assertIn("rhdp/network.yml", provision["data"]["provision.py"])
-        self.assertIn("network.yml", provision["data"])
-        self.assertIn("ran.yml", provision["data"])
-
-    def test_lightspeed_route_np_does_not_replace_hub_chart_policy(self):
-        # Hub→Lightspeed comes from network chart; RHDP only opens the Route.
-        policy = named(self.objects, "NetworkPolicy", "adnr-lightspeed", "aap")
-        peers = policy["spec"]["ingress"][0]["from"]
-        self.assertEqual(
-            peers,
-            [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "openshift-ingress"}}}],
-        )
-
-    def test_console_binding_optional(self):
-        values = {**BASE, "aap": {"url": BASE["aap"]["url"], "consoleUser": ""}}
-        objects = helm_template(values)
-        names = {
-            (o["kind"], o["metadata"]["name"], o["metadata"].get("namespace"))
-            for o in objects
-            if o["metadata"]["name"] == "aap-console-viewer"
-        }
-        self.assertEqual(names, set())
-
-    def test_ran_urls_pass_through_to_installer(self):
-        values = {
-            **BASE,
-            "ran": {
-                "detectUrl": "https://detect.example/v1/detect",
-                "classifyUrl": "https://classify.example/v1/classify",
-            },
-        }
-        objects = helm_template(values)
-        job = named(objects, "Job", "adnr-installer", "adnr-installer")
-        env = {e["name"]: e.get("value") for e in job["spec"]["template"]["spec"]["containers"][0]["env"]}
-        self.assertEqual(env["RAN_DETECT_URL"], "https://detect.example/v1/detect")
-        self.assertEqual(env["RAN_CLASSIFY_URL"], "https://classify.example/v1/classify")
-
-
-class RhdpMakeDryRunTests(unittest.TestCase):
-    """Dry-run the make deploy path FSC's installer Job would invoke."""
-
-    @classmethod
-    def setUpClass(cls):
-        env = {
-            "PATH": os.environ["PATH"],
-            "TMPDIR": tempfile.gettempdir(),
-            "HOME": os.environ.get("HOME", "/tmp"),
-        }
-        result = subprocess.run(
-            ["make", "--no-print-directory", "-n", "helm-install", *RHDP_MAKE],
-            cwd=ROOT,
-            env=env,
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        assert result.returncode == 0, result.stderr or result.stdout
-        lines = [
-            line
-            for line in result.stdout.replace("\\\n", " ").splitlines()
-            if "helm upgrade --install hub hub/helm" in line
-        ]
-        assert lines, result.stdout
-        cls.helm_line = lines[-1]
-        cls.args = shlex.split(cls.helm_line)
-
-    def test_make_emits_rhdp_helm_overrides(self):
-        joined = " ".join(self.args)
-        self.assertIn("llama-stack.managedByOperator=false", joined)
-        self.assertIn("llama-stack.fullnameOverride=llamastack-service", joined)
-        self.assertIn("network.aapCredential.enabled=false", joined)
-        self.assertIn("s4.route.enabled=false", joined)
-        self.assertIn("kafka.kafka.externalRoute.enabled=false", joined)
-        self.assertIn("global.aapMock.enabled=true", joined)
-        self.assertIn("global.frontendAuth.enabled=true", joined)
-        self.assertIn("network.edgeRbac.enabled=", joined)
-
-    def test_installer_script_matches_dry_run_contract(self):
-        # Live FSC uses real AAP; Kind smoke uses mock. Both must disable the
-        # org-1 credential hook and run Llama Stack as a Deployment.
-        script = (CHART / "files/install.sh").read_text()
-        self.assertIn("network.aapCredential.enabled=false", script)
-        self.assertIn("llama-stack.managedByOperator=false", script)
-        self.assertIn("make --silent deploy", script)
+        assert rejected.returncode and message in rejected.stderr
+    apps = {app_sources(o)[0]["helm"]["releaseName"]: app_sources(o)
+            for o in one if o["kind"] == "Application"}
+    sources = {name: app[0] for name, app in apps.items()}
+    overlay = apps["hub"][1]
+    assert overlay["repoURL"] == fixture["gitops"]["repoURL"]
+    assert overlay["targetRevision"] == fixture["gitops"]["revision"]
+    assert overlay["path"] == fixture["gitops"]["path"] + "/llama-stack"
+    # Empty quickstart.* falls back to the ordered gitops repo/revision.
+    assert sources["hub"]["repoURL"] == fixture["gitops"]["repoURL"]
+    assert sources["hub"]["targetRevision"] == fixture["gitops"]["revision"]
+    for name in ("edge", "cpu"):
+        assert sources[name]["repoURL"] == sources["hub"]["repoURL"]
+        assert sources[name]["targetRevision"] == sources["hub"]["targetRevision"]
+    # Render children from this working tree (same content the ordered revision carries).
+    charts = {
+        "hub": ROOT / "hub/helm",
+        "edge": ROOT / "edge/helm",
+        "cpu": ROOT / "e2e-showcase/cpu-misconfiguration/chart",
+        "llama-stack": CHART / "llama-stack",
+    }
+    mcp = sources["mcp"]
+    run("helm", "repo", "add", "ai-architecture-charts", mcp["repoURL"])
+    run("helm", "dependency", "build", charts["hub"])
+    run("helm", "pull", mcp["chart"], "--repo", mcp["repoURL"], "--version", mcp["targetRevision"],
+        "--untar", "--untardir", temp)
+    charts["mcp"] = temp / mcp["chart"]
+    overlay_values = write_values(temp / "llama-stack.yaml", overlay["helm"]["valuesObject"])
+    [llama] = render("hub", charts["llama-stack"], "adnr-demo-user1", overlay_values)
+    [probe] = llama["spec"]["template"]["spec"]["initContainers"]
+    check_model_probe(probe["command"])
+    fixture["user"]["count"] = 2
+    fixture["multi_user"]["users"].append({"username": "user2"})
+    values = write_values(temp / "order.yaml", fixture)
+    rejected = subprocess.run(["helm", "template", "field-content", CHART, "-f", values], capture_output=True, text=True)
+    assert rejected.returncode and "existingMaaSSecret" in rejected.stderr
+    fixture["existingMaaSSecret"] = "seat-maas"
+    two = render("field-content", CHART, NAMESPACE, write_values(values, fixture))
+    for objects, seats, secret_name, owned_namespaces in [
+        (one, ("user1",), "adnr-maas", ["adnr-demo-user1"]),
+        (two, ("user1", "user2"), "seat-maas", []),
+    ]:
+        check_ai_bootstrap(objects)
+        check_aap_order(objects, fixture, seats)
+        assert [o["metadata"]["namespace"] for o in objects
+                if o["kind"] == "Secret" and o["metadata"]["name"] == "adnr-maas"] == owned_namespaces
+        for username in seats:
+            ns = f"adnr-demo-{username}"
+            count = check_seat(objects, ns, secret_name, temp, charts)
+            print(f"{ns}: {count} child resources")
+    print("Single-seat and two-seat Shared FSC renders passed against the local hub/edge charts.")
 
 
 if __name__ == "__main__":
-    unittest.main()
+    with tempfile.TemporaryDirectory(prefix="adnr-fsc-") as folder:
+        main(Path(folder))

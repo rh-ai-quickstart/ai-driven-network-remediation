@@ -1,0 +1,7 @@
+namespace: {{ .edge }}
+createNamespace: false
+siteId: edge-01
+clusterLogForwarder:
+  enabled: false
+fastPathHealer:
+  enabled: false

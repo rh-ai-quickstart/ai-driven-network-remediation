@@ -1,0 +1,53 @@
+{{- range .Values.multi_user.users }}
+{{- $user := .username }}
+{{- $hub := printf "adnr-%s-%s" $.Values.guid $user }}
+{{- range $ns := list $hub (printf "%s-edge" $hub) }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+  labels:
+    argocd.argoproj.io/managed-by: {{ $.Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: learner-view
+  namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+subjects:
+  - kind: User
+    apiGroup: rbac.authorization.k8s.io
+    name: {{ $user }}
+{{- end }}
+---
+# Both dashboard OAuth proxies check "get namespaces/<hub>" at cluster scope.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $hub }}-dashboard
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    resourceNames: [{{ $hub }}]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $hub }}-dashboard
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $hub }}-dashboard
+subjects:
+  - kind: User
+    apiGroup: rbac.authorization.k8s.io
+    name: {{ $user }}
+{{- end }}

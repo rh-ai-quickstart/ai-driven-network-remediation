@@ -1,0 +1,111 @@
+{{- $registry := .Values.images.registry -}}
+{{- $tag := .Values.images.tag -}}
+{{- $model := printf "adnr-llm/%s" .Values.litemaas.model -}}
+image:
+  registry: {{ $registry }}
+  tag: {{ $tag | quote }}
+  ingestionPipeline: noc-ingestion-pipeline
+global:
+  frontendAuth:
+    enabled: true
+  aapMock:
+    enabled: false
+  servicenow:
+    mock:
+      enabled: true
+      image:
+        repository: {{ $registry }}/noc-servicenow-mock
+        tag: {{ $tag | quote }}
+    mcp:
+      image:
+        repository: {{ $registry }}/noc-mcp-servicenow
+        tag: {{ $tag | quote }}
+
+llama-stack:
+  managedByOperator: false
+  fullnameOverride: llamastack-service
+  models:
+    adnr-llm:
+      enabled: true
+      tlsVerify: true
+      url: {{ .Values.litemaas.apiUrl | quote }}
+      id: {{ .Values.litemaas.model | quote }}
+      apiToken: "${env.ADNR_MAAS_API_KEY}"
+  mcp-servers:
+    noc-openshift: {uri: "http://mcp-noc-openshift:8000/mcp"}
+    noc-aap: {uri: "http://mcp-noc-aap:8000/mcp"}
+    noc-kafka: {uri: "http://mcp-noc-kafka:8000/mcp"}
+    noc-servicenow: {uri: "http://mcp-noc-servicenow:8000/mcp"}
+
+gitea:
+  enabled: true
+  gitea:
+    storage: {storageClass: ""}
+kafka:
+  kafka:
+    storage:
+      storageClass: ""
+    tls: {enabled: false}
+    externalRoute: {enabled: false}
+s4:
+  route: {enabled: false}
+
+network:
+  enabled: true
+  image:
+    registry: {{ $registry }}
+    tag: {{ $tag | quote }}
+    chatbotService: noc-chatbot-service
+    agentService: noc-agent-service
+    frontend: noc-frontend
+  topology:
+    edgeNamespace: {{ .edge }}
+  gitea: {enabled: true}
+  # The Network agent derives its tool list from these values. The MCP
+  # Application installs the servers missing from upstream's dependency build.
+  mcp-servers:
+    enabled: true
+    {{- tpl (.Files.Get "files/mcp-values.yaml") . | nindent 4 }}
+  mcpSecrets:
+    aap: {create: false, existingSecretName: adnr-aap-access}
+  chatbotService:
+    env:
+      modelName: {{ $model | quote }}
+      edgeSiteId: edge-01
+      servicenowUrl: http://servicenow-mock:8080
+  agentService:
+    granite:
+      modelName: {{ $model | quote }}
+    lightspeed:
+      url: {{ printf "https://adnr-lightspeed-%s.%s" .Values.guid .Values.deployer.domain | quote }}
+      verifySSL: "true"
+      tokenSecretName: adnr-aap-access
+      tokenSecretKey: api_key
+      # Keep the child chart's policy in its own AppProject. The parent owns the AAP route.
+      namespace: {{ .hub }}
+
+telco:
+  enabled: true
+  image:
+    registry: {{ $registry }}
+    tag: {{ $tag | quote }}
+    ranAnomalyDetector: noc-ran-anomaly-detector
+    ranRcaService: noc-ran-rca-service
+    ranChatbotService: noc-ran-chatbot-service
+    ranRemediationService: hub-ran-remediation-service
+    ranFrontend: noc-ran-frontend
+  ranAnomalyDetector:
+    env:
+      # Headless predictor Services resolve directly to the pod's listening port.
+      detectInferenceUrl: http://ran-ml-service-predictor:8080/v1/detect
+  ranRcaService:
+    env:
+      classifyInferenceUrl: http://ran-rca-ml-service-predictor:8080/v1/classify
+      graniteModelName: {{ $model | quote }}
+  ranChatbotService:
+    env:
+      modelName: {{ $model | quote }}
+  ranRemediationService:
+    aapSecretName: adnr-aap-access
+    env:
+      aapUrl: {{ .Values.aap.url | quote }}

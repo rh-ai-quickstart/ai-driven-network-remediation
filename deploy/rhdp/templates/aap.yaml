@@ -1,140 +1,9 @@
-{{- /*
-Seat AAP for RHDP: namespaces, narrow target RBAC, Lightspeed Route, bootstrap
-and provision Jobs. App install stays in make deploy (hub/edge charts).
-
-network.aapCredential is disabled in install.sh so the quickstart org-1
-credential hook does not double-seed Gitea/templates alongside provision.py.
-Hub→Lightspeed NetworkPolicy comes from the network chart; this file only
-adds openshift-ingress peers for the public Route.
-*/ -}}
-{{- $hub := .Values.app.namespace }}
-{{- $edge := .Values.app.edgeNamespace }}
-{{- $seat := $hub }}
-{{- $setup := printf "%s-aap-setup" $seat }}
-{{- $model := "adnr-lightspeed" }}
-{{- $aapUrl := include "adnr-rhdp.aapUrl" . }}
-{{- range $ns := list $hub $edge }}
----
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: {{ $ns }}
-  labels:
-    {{- include "adnr-rhdp.labels" $ | nindent 4 }}
-  annotations:
-    argocd.argoproj.io/sync-wave: "-2"
-{{- end }}
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: adnr-aap-target
-  namespace: {{ $hub }}
-  labels:
-    {{- include "adnr-rhdp.labels" . | nindent 4 }}
-  annotations: {argocd.argoproj.io/sync-wave: "-1"}
-automountServiceAccountToken: false
----
-apiVersion: v1
-kind: Secret
-metadata:
-  name: adnr-aap-target
-  namespace: {{ $hub }}
-  labels:
-    {{- include "adnr-rhdp.labels" . | nindent 4 }}
-  annotations:
-    kubernetes.io/service-account.name: adnr-aap-target
-    argocd.argoproj.io/sync-wave: "-1"
-type: kubernetes.io/service-account-token
----
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: adnr-ran-state
-  namespace: {{ $edge }}
-  labels:
-    {{- include "adnr-rhdp.labels" . | nindent 4 }}
-  annotations: {argocd.argoproj.io/sync-wave: "-1"}
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: adnr-aap-target
-  namespace: {{ $edge }}
-  labels:
-    {{- include "adnr-rhdp.labels" . | nindent 4 }}
-  annotations: {argocd.argoproj.io/sync-wave: "-1"}
-rules:
-  - apiGroups: [apps]
-    resources: [deployments]
-    resourceNames: [edge-nginx, microservice-b]
-    verbs: [get, patch, watch]
-  - apiGroups: [""]
-    resources: [configmaps]
-    resourceNames: [adnr-ran-state]
-    verbs: [get, patch]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: adnr-aap-target
-  namespace: {{ $edge }}
-  labels:
-    {{- include "adnr-rhdp.labels" . | nindent 4 }}
-  annotations: {argocd.argoproj.io/sync-wave: "-1"}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: adnr-aap-target
-subjects:
-  - kind: ServiceAccount
-    name: adnr-aap-target
-    namespace: {{ $hub }}
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: aap-project-sync
-  namespace: {{ $hub }}
-  labels:
-    {{- include "adnr-rhdp.labels" . | nindent 4 }}
-  annotations: {argocd.argoproj.io/sync-wave: "-1"}
-spec:
-  podSelector:
-    matchLabels: {app: gitea}
-  policyTypes: [Ingress]
-  ingress:
-    - from:
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: aap}
-      ports: [{protocol: TCP, port: 3000}]
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: cpu-exercise
-  namespace: {{ $edge }}
-  labels:
-    {{- include "adnr-rhdp.labels" . | nindent 4 }}
-  annotations: {argocd.argoproj.io/sync-wave: "-1"}
-spec:
-  podSelector:
-    matchLabels: {app.kubernetes.io/instance: cpu}
-  policyTypes: [Ingress]
-  ingress:
-    - from:
-        - podSelector: {matchLabels: {app.kubernetes.io/instance: cpu}}
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: {{ $hub }}}
-      ports: [{protocol: TCP, port: 8080}]
----
+{{- $model := printf "adnr-%s-lightspeed" .Values.guid }}
 apiVersion: v1
 kind: Secret
 metadata:
   name: {{ $model }}
   namespace: aap
-  labels:
-    {{- include "adnr-rhdp.labels" . | nindent 4 }}
   annotations:
     argocd.argoproj.io/sync-wave: "-1"
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
@@ -150,43 +19,36 @@ kind: Route
 metadata:
   name: {{ $model }}
   namespace: aap
-  labels:
-    {{- include "adnr-rhdp.labels" . | nindent 4 }}
-  annotations:
-    haproxy.router.openshift.io/timeout: 185s
-    argocd.argoproj.io/sync-wave: "-1"
+  annotations: {haproxy.router.openshift.io/timeout: 185s}
 spec:
-  host: adnr-lightspeed.{{ .Values.deployer.domain }}
+  host: adnr-lightspeed-{{ .Values.guid }}.{{ .Values.deployer.domain }}
   path: /v1/query
   to: {kind: Service, name: aap-lightspeed-chatbot-api}
   tls: {termination: reencrypt, insecureEdgeTerminationPolicy: None}
 ---
-# Ingress peers for the Route. Hub→Lightspeed is allow-*-to-lightspeed from
-# hub/helm/charts/network/templates/lightspeed-networkpolicy.yaml.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: {{ $model }}
   namespace: aap
-  labels:
-    {{- include "adnr-rhdp.labels" . | nindent 4 }}
-  annotations: {argocd.argoproj.io/sync-wave: "-1"}
 spec:
   podSelector:
     matchLabels: {app.kubernetes.io/component: ansible-lightspeed-chatbot-api}
   policyTypes: [Ingress]
   ingress:
     - from:
+        - podSelector: {}
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-ingress}}
       ports: [{port: 8443, protocol: TCP}]
+{{- range $i, $user := .Values.multi_user.users }}
+{{- $seat := printf "adnr-%s-%s" $.Values.guid $user.username }}
+{{- $setup := printf "%s-setup" $seat }}
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: {{ $setup }}
   namespace: aap
-  labels:
-    {{- include "adnr-rhdp.labels" . | nindent 4 }}
   annotations: {argocd.argoproj.io/sync-wave: "-1"}
 ---
 apiVersion: v1
@@ -194,8 +56,7 @@ kind: Secret
 metadata:
   name: {{ $seat }}-identity
   namespace: aap
-  labels:
-    {{- include "adnr-rhdp.labels" . | nindent 4 }}
+  # AAP identities belong to the CNV order and survive a Showroom reinstall.
   annotations:
     argocd.argoproj.io/sync-wave: "-1"
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
@@ -206,8 +67,6 @@ kind: Secret
 metadata:
   name: adnr-aap-access
   namespace: {{ $seat }}
-  labels:
-    {{- include "adnr-rhdp.labels" . | nindent 4 }}
   annotations: {argocd.argoproj.io/sync-wave: "-1"}
 type: Opaque
 ---
@@ -216,19 +75,12 @@ kind: Secret
 metadata:
   name: adnr-aap-console
   namespace: {{ $seat }}
-  labels:
-    {{- include "adnr-rhdp.labels" . | nindent 4 }}
   annotations: {argocd.argoproj.io/sync-wave: "-1"}
 type: Opaque
-{{- if .Values.aap.consoleUser }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
-metadata:
-  name: aap-console-viewer
-  namespace: {{ $seat }}
-  labels:
-    {{- include "adnr-rhdp.labels" . | nindent 4 }}
+metadata: {name: aap-console-viewer, namespace: {{ $seat }}}
 rules:
   - apiGroups: [""]
     resources: [secrets]
@@ -237,20 +89,9 @@ rules:
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
-metadata:
-  name: aap-console-viewer
-  namespace: {{ $seat }}
-  labels:
-    {{- include "adnr-rhdp.labels" . | nindent 4 }}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: aap-console-viewer
-subjects:
-  - kind: User
-    apiGroup: rbac.authorization.k8s.io
-    name: {{ .Values.aap.consoleUser | quote }}
-{{- end }}
+metadata: {name: aap-console-viewer, namespace: {{ $seat }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: aap-console-viewer}
+subjects: [{kind: User, apiGroup: rbac.authorization.k8s.io, name: {{ $user.username }}}]
 {{- range $ns := list "aap" $seat }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -258,8 +99,6 @@ kind: Role
 metadata:
   name: {{ $setup }}
   namespace: {{ $ns }}
-  labels:
-    {{- include "adnr-rhdp.labels" $ | nindent 4 }}
   annotations: {argocd.argoproj.io/sync-wave: "-1"}
 rules:
   {{- if eq $ns "aap" }}
@@ -267,10 +106,12 @@ rules:
     resources: [secrets]
     resourceNames: [aap-lightspeed-chatbot-api-key]
     verbs: [get]
+  {{- if eq $i 0 }}
   - apiGroups: [aap.ansible.com]
     resources: [ansibleautomationplatforms]
     resourceNames: [aap]
     verbs: [patch]
+  {{- end }}
   {{- else }}
   - apiGroups: [apps]
     resources: [deployments]
@@ -287,8 +128,6 @@ kind: RoleBinding
 metadata:
   name: {{ $setup }}
   namespace: {{ $ns }}
-  labels:
-    {{- include "adnr-rhdp.labels" $ | nindent 4 }}
   annotations: {argocd.argoproj.io/sync-wave: "-1"}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -300,15 +139,13 @@ subjects:
 {{- range $phase := list "bootstrap" "provision" }}
 {{- $early := eq $phase "bootstrap" }}
 {{- $ns := ternary "aap" $seat $early }}
-{{- $name := printf "%s-aap-%s" $seat $phase }}
+{{- $name := printf "%s-%s" $seat $phase }}
 ---
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: {{ $name }}
   namespace: {{ $ns }}
-  labels:
-    {{- include "adnr-rhdp.labels" $ | nindent 4 }}
   annotations: {argocd.argoproj.io/sync-wave: "-1"}
 data:
   api.py: |
@@ -327,12 +164,9 @@ kind: Job
 metadata:
   name: {{ $name }}
   namespace: {{ $ns }}
-  labels:
-    {{- include "adnr-rhdp.labels" $ | nindent 4 }}
   annotations:
     argocd.argoproj.io/hook: Sync
-    # bootstrap before the installer; provision after make deploy has Gitea.
-    argocd.argoproj.io/sync-wave: {{ ternary "0" "3" $early | quote }}
+    argocd.argoproj.io/sync-wave: {{ ternary "0" "2" $early | quote }}
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
 spec:
   activeDeadlineSeconds: 1800
@@ -348,18 +182,18 @@ spec:
       securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: {{ $phase }}
-          image: {{ $.Values.installer.image | quote }}
+          image: registry.access.redhat.com/ubi9/python-312:9.6
           command: [python3, -Bu, /scripts/{{ $phase }}.py]
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           env:
             {{- if $early }}
-            - {name: AAP_URL, value: {{ $aapUrl | quote }}}
-            - {name: SEAT, value: {{ $seat | quote }}}
-            - {name: ENABLE_ASSISTANT, value: "true"}
-            - {name: MODEL_SECRET, value: {{ $model | quote }}}
+            - {name: AAP_URL, value: {{ $.Values.aap.url | quote }}}
+            - {name: SEAT, value: {{ $seat }}}
+            - {name: ENABLE_ASSISTANT, value: {{ eq $i 0 | quote }}}
+            - {name: MODEL_SECRET, value: {{ $model }}}
             {{- else }}
             - name: TENANT_CONFIG
-              value: {{ dict "tenant" $seat "edge_namespace" $.Values.app.edgeNamespace "aap_url" $aapUrl "execution_environment_image" "registry.redhat.io/ansible-automation-platform-26/ee-supported-rhel9:latest" | toJson | quote }}
+              value: {{ dict "tenant" $seat "edge_namespace" (printf "%s-edge" $seat) "aap_url" $.Values.aap.url "execution_environment_image" "registry.redhat.io/ansible-automation-platform-26/ee-supported-rhel9:latest" | toJson | quote }}
             {{- end }}
           volumeMounts:
             - {name: code, mountPath: /scripts, readOnly: true}
@@ -379,4 +213,5 @@ spec:
         - {name: target, secret: {secretName: adnr-aap-target}}
         - {name: gitea, secret: {secretName: noc-gitea-secret, items: [{key: GITEA_TOKEN, path: GITEA_TOKEN}]}}
         {{- end }}
+{{- end }}
 {{- end }}

@@ -1,31 +1,23 @@
 name: RHDP E2E Tests
 
-# Full Kind/DinD e2e for the Dedicated FSC make-deploy shape (same integration
-# suite as Network, with install.sh Helm overrides: Llama Stack Deployment,
-# aapCredential off). Kind still substitutes mock AAP / no Lightspeed.
-#
-# Uses pull_request (not pull_request_target) so this workflow file on the PR
-# branch actually runs before it exists on the default branch. Same-repo PRs
-# still receive secrets; forks do not. Trust gate remains in pr-check-common.
+# Shared FSC is App-of-apps on OpenShift (Argo + AAP + OpenShift AI). Kind cannot
+# stand in for that path; keep the workflow as a no-op placeholder so the check
+# name stays stable. Offline coverage is make rhdp-contract-tests (Unit Tests).
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, synchronize, reopened]
   workflow_dispatch:
-  schedule:
-    - cron: '0 2 * * *'  # Run daily at 2 AM UTC
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
-  rhdp-e2e-tests:
-    uses: ./.github/workflows/pr-check-common.yml
-    with:
-      suite_name: rhdp
-      enable_network_remediation: true
-      enable_telco_oran: false
-      deploy_profile: rhdp
-      make_target: network-integration-tests
-      run_integration_tests: true
-    secrets: inherit
+  rhdp-shared-contract:
+    name: RHDP Shared note
+    runs-on: ubuntu-latest
+    steps:
+      - name: Shared FSC is covered offline
+        run: |
+          echo "Shared deploy/rhdp uses Argo child Applications; Kind e2e is not applicable."
+          echo "Run make rhdp-contract-tests via the Unit Tests workflow."
