@@ -100,6 +100,11 @@ class TestBuildChatContext:
         assert "test-001: failed" in prompt
         assert "job_status=failed" in prompt
 
+    def test_legacy_record_without_an_action_is_labeled_failed(self, sample_remediation):
+        failed = {**sample_remediation, "success": False, "job_status": "failed"}
+        prompt = build_chat_context("Did it fail?", [], [failed], [])
+        assert "test-001: failed" in prompt
+
     def test_escalation_is_described_as_a_human_handoff(self, sample_escalation):
         prompt = build_chat_context("Was it fixed?", [], [sample_escalation], [])
         assert "test-001: escalated for human follow-up" in prompt

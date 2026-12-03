@@ -125,6 +125,23 @@ telco:
 For a standalone remediation service, set `RCA_CONFIDENCE_THRESHOLD` in the
 service environment and restart it. The accepted range is 0 through 1.
 
+### Set the ServiceNow assignment group
+
+RAN escalation tickets default to **NOC-Team**, the same group used by the
+Network workflow. To send RAN tickets to a different group, set
+`telco.ranRemediationService.env.servicenowAssignmentGroup` in the hub Helm
+values and apply it on the next Helm upgrade.
+
+```yaml
+telco:
+  ranRemediationService:
+    env:
+      servicenowAssignmentGroup: "RAN Operations"
+```
+
+For a standalone remediation service, set `SERVICENOW_ASSIGNMENT_GROUP` in the
+service environment and restart it.
+
 ### Faulty RF Filters (Temporal) demo
 
 The `rf_filter_fault` scenario is a 128 × 18 KPI window from the pinned TelecomTS
