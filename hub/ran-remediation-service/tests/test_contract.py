@@ -36,6 +36,7 @@ def test_every_contract_root_cause_category_has_exactly_one_remediation_outcome(
             "failure_reason": "Template not found",
         },
         {"escalation_reason": "manual_category", "servicenow_ticket": "INC0010001"},
+        {"escalation_reason": "low_confidence", "servicenow_ticket": "INC0010002"},
         {
             "escalation_reason": "unknown_category",
             "failure_stage": "servicenow_escalation",

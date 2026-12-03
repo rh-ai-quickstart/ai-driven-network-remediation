@@ -1,9 +1,10 @@
-"""Select an AAP job template or escalate based on the root-cause category."""
+"""Select an AAP job template or escalate based on RCA confidence and category."""
 
 from __future__ import annotations
 
 from loguru import logger
 
+from ran_remediation_service import config
 from ran_remediation_service.models import EscalationReason, RemediationState
 
 # Template names must match entries seeded in hub/infra/aap-mock/main.py.
@@ -29,11 +30,20 @@ _NON_AUTO_REMEDIABLE_CATEGORIES = frozenset(
 def decide_node(state: RemediationState) -> dict:
     category = state.root_cause_category
     template = _CATEGORY_TO_TEMPLATE.get(category)
-    if template is None:
-        reason: EscalationReason = (
-            "manual_category" if category in _NON_AUTO_REMEDIABLE_CATEGORIES else "unknown_category"
+    reason: EscalationReason | None = None
+    if state.ml_confidence < config.RCA_CONFIDENCE_THRESHOLD:
+        reason = "low_confidence"
+    elif template is None:
+        reason = "manual_category" if category in _NON_AUTO_REMEDIABLE_CATEGORIES else "unknown_category"
+
+    if reason is not None:
+        logger.info(
+            "Decide: incident_id={} category={} rca_confidence={} escalation_reason={}",
+            state.incident_id,
+            category,
+            state.ml_confidence,
+            reason,
         )
-        logger.info("Decide: incident_id={} category={} escalation_reason={}", state.incident_id, category, reason)
         return {"escalation_reason": reason, "template_name": "", "extra_vars": {}}
 
     extra_vars = {

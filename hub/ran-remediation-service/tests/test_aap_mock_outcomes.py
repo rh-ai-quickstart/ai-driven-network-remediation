@@ -241,7 +241,9 @@ async def test_missing_selected_mock_template_does_not_launch_fallback(category,
             patch("ran_remediation_service.nodes.audit.publish_remediation_record", return_value=0),
             patch("ran_remediation_service.nodes.notify.SLACK_ENABLED", False),
         ):
-            result = await build_graph().ainvoke({"incident_id": "missing-001", "root_cause_category": category})
+            result = await build_graph().ainvoke(
+                {"incident_id": "missing-001", "root_cause_category": category, "ml_confidence": 0.95}
+            )
 
     assert result["template_name"] == template_name
     assert result["failure_stage"] == "aap_launch"

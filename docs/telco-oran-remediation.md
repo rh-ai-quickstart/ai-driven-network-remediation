@@ -1,9 +1,9 @@
 # RAN Remediation Service
 
-Automated remediation for ML-detected RAN anomalies. Consumes enriched anomaly records
-produced by `ran-rca-service`, maps the `root_cause_category` to an AAP job template,
-executes the remediation via AAP, sends a Slack notification,
-and publishes an audit record to `ran-remediation-results`.
+Handles ML-detected RAN anomalies from `ran-rca-service`. Uses the RCA
+confidence and category to decide whether to run an AAP playbook or open a
+ServiceNow ticket. Both paths publish an audit record to
+`ran-remediation-results` and can notify Slack.
 
 ---
 
@@ -12,8 +12,9 @@ and publishes an audit record to `ran-remediation-results`.
 ```
 ran-rca-service
   → Kafka: ran-anomalies-enriched
-  → ran-remediation-service (LangGraph: decide → remediate → notify → audit)
+  → ran-remediation-service
       → AAP / aap-mock (launch job, poll, get output)
+      → ServiceNow (create incident on the escalation path)
       → Slack notification (optional)
       → Kafka: ran-remediation-results
 ```
@@ -29,31 +30,36 @@ Consumes the enriched records produced by `ran-rca-service`. The authoritative
 field list is [`contracts/ran-anomaly-enriched.schema.json`](../contracts/ran-anomaly-enriched.schema.json),
 enforced by `tests/test_contract.py` — it is deliberately not duplicated here.
 
-The field this service routes on is `root_cause_category`.
+Routing uses `ml_confidence` (the RCA confidence) and `root_cause_category`.
 
 ---
 
 ## LangGraph pipeline
 
 ```
-START → decide → remediate → notify → audit → END
+               ┌→ remediate ──┐
+START → decide ┤             ├→ notify → audit → END
+               └→ escalate ──┘
 ```
 
-- **`decide`** — maps `root_cause_category` to an AAP job template name and builds the
-  `extra_vars` payload (incident_id, zone, application, root_cause, recommended_fix, etc.)
+- **`decide`** checks RCA confidence, then maps eligible categories to AAP job
+  templates and builds the `extra_vars` payload.
 - **`remediate`** — calls AAP directly (`launch_job`, `get_job_status`,
   `get_job_output`); polls until the job reaches a terminal state
-- **`notify`** — sends a Slack Block Kit message (color-coded green/red); same pattern
-  as Workflow 1's `agent-service/nodes/notify.py`. Posting requires enablement and a bot token.
+- **`escalate`** opens a ServiceNow ticket with the escalation reason and RCA context.
+- **`notify`** sends a Slack Block Kit message in green for success, red for
+  failure, or amber for escalation. Posting requires enablement and a bot token.
 - **`audit`** — publishes a structured record to `ran-remediation-results` Kafka topic;
   same pattern as Workflow 1's `agent-service/nodes/audit.py`
 
 ### Root cause → template mapping (`decide` node)
 
 ML-based detection produces typeless anomalies (no `anomaly_type` field), so `ran-rca-service`
-classifies each one into a `root_cause_category` from a closed enum. The `decide` node is then
-a plain lookup from that category to an AAP job template, falling back to
-`ran-generic-remediation` for `unknown` or any unrecognized value.
+classifies each one into a `root_cause_category` from a closed enum. Once RCA
+confidence meets the automation threshold, the `decide` node looks up the
+category. Supported automation categories select a template. Categories that
+need manual work and unrecognized categories escalate as `manual_category`
+and `unknown_category`, respectively.
 
 The mapping itself is a single dict, `_CATEGORY_TO_TEMPLATE` in
 [`nodes/decide.py`](../hub/ran-remediation-service/src/ran_remediation_service/nodes/decide.py) —
@@ -62,6 +68,33 @@ read it there rather than from a table here. The category enum is defined in
 and the template names must match the seeds in
 [`hub/infra/aap-mock/main.py`](../hub/infra/aap-mock/main.py); adding a category means
 touching all three.
+
+### Tune the RCA confidence threshold
+
+The default threshold is **0.80**, matching the Network workflow's remediation
+threshold. An RCA score below it escalates as `low_confidence` with a priority-3
+ServiceNow ticket asking the NOC to investigate the classification. At or above
+the threshold, the category determines whether to launch a playbook or escalate.
+
+After retraining, review scores on held-out in-domain examples and the demo
+fixtures before updating the threshold. The current in-domain fixtures score
+roughly 0.90–0.96. Out-of-domain inputs have scored as high as 0.84 and can
+clear the automation cutoff. Detecting them requires a separate signal.
+[RCA model card](../model-serving/ran-rca-ml-service/rca-model-card.md)
+
+Set `telco.ranRemediationService.env.rcaConfidenceThreshold` in the hub Helm
+values and apply it on the next Helm upgrade. For example, to raise the threshold
+to 0.85:
+
+```yaml
+telco:
+  ranRemediationService:
+    env:
+      rcaConfidenceThreshold: "0.85"
+```
+
+For a standalone remediation service, set `RCA_CONFIDENCE_THRESHOLD` in the
+service environment and restart it. The accepted range is 0 through 1.
 
 ### Faulty RF Filters (Temporal) demo
 
@@ -74,26 +107,11 @@ or demo use. The RAN chatbot image build generates fixtures automatically.
 
 In Demo Mode, select **Faulty RF Filters (Temporal)**. The sample enters the usual
 `ran-combined-metrics` topic. If Mantis AD reports `anomalous` and Mantis RCA
-returns `Faulty RF Filters (Temporal)`, RCA assigns `rf_filter_fault`. Remediation
-selects only `ran-rf-filter-response`; an unavailable template fails the launch
-instead of falling back to `ran-generic-remediation`.
-
-The AAP mock template returns a simulated RF filter inspection and maintenance
-dispatch in job stdout, followed by a successful result and `changed=0`. It does
-not call a RAN device. The same incident ID links the label and category in
-`GET /api/anomalies` to `remediation_template_name`, `remediation_job_status`,
-and `remediation_output_summary`; the incident card displays those fields.
-The public flow is checked by `test_demo_trigger_rf_filter_publishes_controlled_window`,
-`test_rf_filter_window_keeps_mantis_category_when_explanation_fails`, and
-`test_rf_filter_incident_reaches_distinct_mock_job_api_and_card`. The tests feed
-an anomalous KPI record and stub the classifier response; they do not measure
-live model accuracy.
-
-For a deployed model check, run the opt-in
-`hub/integration-tests/tests/telco/test_rca_real_e2e.py` flow with
-`RCA_FIXTURE_SCENARIO=rf_filter_fault` and `RCA_REAL_E2E=1` after generating
-fixtures. It verifies the live label, `rf_filter_fault`, selected mock template,
-job output, and joined anomalies API record under the trigger's incident ID.
+returns `Faulty RF Filters (Temporal)`, remediation opens a ServiceNow ticket.
+At or above the RCA threshold, the ticket uses `manual_category` at priority 2
+for physical inspection. Below the threshold, it uses `low_confidence` at
+priority 3 to request classification review. The incident card shows
+**Escalated** and the ticket number when ticket creation succeeds.
 
 ### Doppler Shift (Severe) demo
 
@@ -322,6 +340,7 @@ carried forward. [Slack setup and upgrade examples](single-cluster-deploy.md#sla
 |---|---|---|
 | `AAP_URL` | `http://aap-mock:8080` | Python default; Helm uses `http://aap.aap.svc`, overridden by Make when the mock is enabled |
 | `AAP_TOKEN` | *(empty)* | AAP auth token; unset against the mock |
+| `RCA_CONFIDENCE_THRESHOLD` | `0.80` | Minimum RCA confidence for automated remediation |
 | `KAFKA_BOOTSTRAP` | `kafka:9092` | |
 | `KAFKA_ENRICHED_TOPIC` | `ran-anomalies-enriched` | Input topic |
 | `KAFKA_REMEDIATION_TOPIC` | `ran-remediation-results` | Output/audit topic |
