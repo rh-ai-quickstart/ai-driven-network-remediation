@@ -37,20 +37,36 @@ Routing uses `ml_confidence` (the RCA confidence) and `root_cause_category`.
 ## LangGraph pipeline
 
 ```
-               ┌→ remediate ──┐
-START → decide ┤             ├→ notify → audit → END
-               └→ escalate ──┘
+START → decide ──→ remediate ──→ notify → audit → END
+           │           │            ↑
+           ↓           ↓            │
+        escalate ←─────┘            │
+           └────────────────────────┘
 ```
 
 - **`decide`** checks RCA confidence, then maps eligible categories to AAP job
   templates and builds the `extra_vars` payload.
-- **`remediate`** — calls AAP directly (`launch_job`, `get_job_status`,
-  `get_job_output`); polls until the job reaches a terminal state
+- **`remediate`** launches an AAP job and polls for its result. A successful job
+  goes straight to `notify`. An unsuccessful job goes to `escalate`.
 - **`escalate`** opens a ServiceNow ticket with the escalation reason and RCA context.
 - **`notify`** sends a Slack Block Kit message in green for success, red for
   failure, or amber for escalation. Posting requires enablement and a bot token.
-- **`audit`** — publishes a structured record to `ran-remediation-results` Kafka topic;
-  same pattern as Workflow 1's `agent-service/nodes/audit.py`
+- **`audit`** publishes a structured record to the `ran-remediation-results` Kafka topic.
+
+### Escalation triggers
+
+| Reason | Trigger | ServiceNow priority |
+|---|---|---|
+| `low_confidence` | RCA confidence is below the configured threshold | 3 |
+| `manual_category` | Confidence meets the threshold and the category requires manual work | 2 |
+| `unknown_category` | Confidence meets the threshold and the category is unrecognized | 3 |
+| `remediation_failed` | A launched AAP job ends unsuccessfully, its status cannot be retrieved, or polling times out | 3 |
+
+A failed job now opens a ServiceNow incident assigned to the configured NOC group,
+giving the fault an owner in addition to an audit record. The ticket and Slack
+notification include the AAP job ID, failure stage, and reason. Slack also shows
+the AAP template. If AAP never returns a job ID, the launch failure is audited
+and uses the red failure notification.
 
 ### Root cause → template mapping (`decide` node)
 
@@ -255,6 +271,13 @@ processed **exactly once** even across replicas.
 
 ### `ran-remediation-results` record shape
 
+The [results schema](../contracts/ran-remediation-results.schema.json) defines
+the full audit record. An unsuccessful job that escalates records
+`remediation_action: "escalate"` and `escalation_reason: "remediation_failed"`.
+`success` still reports whether the AAP job succeeded. If ticket creation fails
+after an AAP job fails, `servicenow_error` records the ticket error alongside
+the original AAP failure details.
+
 ```json
 {
   "timestamp":          "2026-09-21T10:00:00Z",
@@ -263,13 +286,18 @@ processed **exactly once** even across replicas.
   "application":        "File",
   "ad_label":           "anomalous",
   "ad_confidence":      0.9995,
-  "root_cause":         "Signal degradation consistent with antenna misalignment...",
-  "template_name":      "ran-antenna-tilt-adjust",
+  "root_cause":         "High Doppler spread destabilized the link.",
+  "remediation_action": "launch_template",
+  "servicenow_ticket":  null,
+  "escalation_reason":  null,
+  "template_name":      "ran-doppler-shift-response",
   "job_id":             "7",
   "job_status":         "successful",
   "success":            true,
   "timed_out":          false,
   "output_summary":     "PLAY RECAP: cell-tower-01 ok=3 changed=2 unreachable=0 failed=0",
+  "failure_stage":      "",
+  "failure_reason":     "",
   "total_duration_ms":  1500.0
 }
 ```

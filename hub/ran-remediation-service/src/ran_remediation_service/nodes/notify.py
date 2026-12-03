@@ -47,6 +47,12 @@ def _build_payload(state: RemediationState) -> dict:
         f"*Zone:*\n{state.zone}",
         f"*Application:*\n{state.application}",
     ]
+    failed_remediation = state.escalation_reason == "remediation_failed"
+    if not state.escalation_reason or failed_remediation:
+        fields += [
+            f"*AAP Template:*\n{state.template_name}",
+            f"*Job ID:*\n{state.job_id or 'N/A'}",
+        ]
     if state.escalation_reason:
         status_label = "Escalated"
         emoji = "🔺"
@@ -55,14 +61,15 @@ def _build_payload(state: RemediationState) -> dict:
             f"*Ticket:*\n{_ticket_reference(state.servicenow_ticket)}",
             f"*Priority:*\n{state.escalation_priority}",
         ]
+        if failed_remediation:
+            fields += [
+                f"*Failure stage:*\n{state.failure_stage}",
+                f"*Failure reason:*\n{state.failure_reason}",
+            ]
     else:
         status_label = "Completed" if state.success else "Failed"
         emoji = "✅" if state.success else "❌"
-        fields += [
-            f"*AAP Template:*\n{state.template_name}",
-            f"*Job ID:*\n{state.job_id or 'N/A'}",
-            f"*Status:*\n{emoji} {state.job_status}",
-        ]
+        fields.append(f"*Status:*\n{emoji} {state.job_status}")
     title = f"[RAN Remediation {status_label}] {state.zone}/{state.application} — {state.incident_id}"
 
     blocks = [

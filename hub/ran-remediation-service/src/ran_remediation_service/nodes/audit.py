@@ -25,7 +25,7 @@ def build_audit_payload(state: RemediationState) -> dict:
     if total_ms <= 0 and state.incident_start_ms > 0:
         total_ms = max(0.0, time.time() * 1000 - state.incident_start_ms)
 
-    return {
+    payload = {
         "timestamp": state.timestamp or now_iso(),
         "incident_id": state.incident_id,
         "zone": state.zone,
@@ -46,6 +46,9 @@ def build_audit_payload(state: RemediationState) -> dict:
         "failure_reason": state.failure_reason,
         "total_duration_ms": total_ms,
     }
+    if state.servicenow_error:
+        payload["servicenow_error"] = state.servicenow_error
+    return payload
 
 
 def publish_remediation_record(

@@ -1,10 +1,13 @@
 """Integration tests for the full LangGraph pipeline."""
 
+import json
 from contextlib import ExitStack, contextmanager
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 from unittest.mock import patch
 from unittest.mock import patch as sync_patch
 
+import jsonschema
 import pytest
 from ran_remediation_service import config
 from ran_remediation_service.aap_client import AAPError
@@ -80,7 +83,9 @@ async def test_graph_remediates_at_the_default_confidence_threshold():
         _patch_aap(10, "ok=2 changed=1"),
         patch("ran_remediation_service.nodes.escalate._invoke_tool", new_callable=AsyncMock) as invoke,
         patch("ran_remediation_service.nodes.audit.publish_remediation_record", return_value=0) as publish,
-        patch("ran_remediation_service.nodes.notify.SLACK_ENABLED", False),
+        patch("ran_remediation_service.nodes.notify.SLACK_ENABLED", True),
+        patch("ran_remediation_service.nodes.notify.SLACK_BOT_TOKEN", "test"),
+        patch("ran_remediation_service.nodes.notify.WebClient") as slack_client,
     ):
         result = await build_graph().ainvoke({**_DOPPLER_SAMPLE, "ml_confidence": 0.80})
 
@@ -88,6 +93,10 @@ async def test_graph_remediates_at_the_default_confidence_threshold():
     assert result["success"] is True
     assert result["job_id"] == "10"
     invoke.assert_not_awaited()
+    post_message = slack_client.return_value.chat_postMessage
+    post_message.assert_called_once()
+    attachment, = post_message.call_args.kwargs["attachments"]
+    assert attachment["color"] == "#00AA00"
     publish.assert_called_once()
     record = publish.call_args.args[0]
     assert record["remediation_action"] == "launch_template"
@@ -270,7 +279,97 @@ async def test_graph_audits_a_servicenow_failure_and_continues_to_notify(tool_re
 
 
 @pytest.mark.asyncio
-async def test_graph_failed_remediation_still_audits():
+@pytest.mark.parametrize(
+    ("status_response", "timeout", "job_status", "stage", "reason"),
+    [
+        pytest.param(
+            {"return_value": {
+                "status": "failed",
+                "failed": True,
+                "result_traceback": "Traceback (most recent call last):\n    run_playbook()\nRuntimeError: AAP task failed",
+            }},
+            120, "failed", "aap_job", "RuntimeError: AAP task failed", id="failed",
+        ),
+        pytest.param(
+            {"return_value": {"status": "error"}}, 120, "error", "aap_job",
+            "Job 42 finished with status error", id="errored",
+        ),
+        pytest.param(
+            {"side_effect": AAPError("Controller unavailable")}, 120, "failed", "aap_poll",
+            "Controller unavailable", id="poll-error",
+        ),
+        pytest.param(
+            {"return_value": {"status": "running"}}, 0.01, "timed_out", "aap_timeout",
+            "Job 42 timed out after 0.01s", id="timed-out",
+        ),
+    ],
+)
+@pytest.mark.parametrize("ticket_created", [True, False], ids=["ticket-created", "ticket-unavailable"])
+async def test_graph_escalates_unsuccessful_aap_job_with_failure_details(
+    status_response, timeout, job_status, stage, reason, ticket_created,
+):
+    tool_result = (
+        {"success": True, "ticket_number": "INC0010001"}
+        if ticket_created else {"success": False, "error": "ServiceNow unavailable"}
+    )
+    with (
+        patch("ran_remediation_service.nodes.remediate.launch_job", return_value=42),
+        patch("ran_remediation_service.nodes.remediate.get_job_status", **status_response),
+        patch("ran_remediation_service.nodes.remediate.get_job_output", return_value="PLAY RECAP"),
+        patch("ran_remediation_service.nodes.remediate.JOB_TIMEOUT_SECONDS", timeout),
+        patch(
+            "ran_remediation_service.nodes.escalate._invoke_tool",
+            new_callable=AsyncMock,
+            return_value=tool_result,
+        ) as invoke,
+        patch("ran_remediation_service.nodes.audit.publish_remediation_record", return_value=0) as publish,
+        patch("ran_remediation_service.nodes.notify.SLACK_ENABLED", True),
+        patch("ran_remediation_service.nodes.notify.SLACK_BOT_TOKEN", "test"),
+        patch("ran_remediation_service.nodes.notify.SERVICENOW_INSTANCE_URL", ""),
+        patch("ran_remediation_service.nodes.notify.WebClient") as slack_client,
+    ):
+        await build_graph().ainvoke(_DOPPLER_SAMPLE)
+
+    invoke.assert_awaited_once()
+    tool, args = invoke.await_args.args
+    assert tool == "create_incident"
+    assert args["priority"] == 3
+    assert "Escalation Reason: remediation_failed" in args["description"]
+    assert "AAP Job ID: 42" in args["description"]
+    assert f"Failure Stage: {stage}" in args["description"]
+    assert f"Failure Reason: {reason}" in args["description"]
+
+    post_message = slack_client.return_value.chat_postMessage
+    post_message.assert_called_once()
+    attachment, = post_message.call_args.kwargs["attachments"]
+    assert attachment["color"] == "#FFAA00"
+    fields = [field["text"] for block in attachment["blocks"] for field in block.get("fields", [])]
+    assert "*Escalation reason:*\nremediation_failed" in fields
+    ticket_reference = "INC0010001" if ticket_created else "ServiceNow ticket creation failed."
+    assert f"*Ticket:*\n{ticket_reference}" in fields
+    assert "*AAP Template:*\nran-doppler-shift-response" in fields
+    assert "*Job ID:*\n42" in fields
+    assert f"*Failure stage:*\n{stage}" in fields
+    assert f"*Failure reason:*\n{reason}" in fields
+
+    publish.assert_called_once()
+    record = publish.call_args.args[0]
+    assert record["remediation_action"] == "escalate"
+    assert record["escalation_reason"] == "remediation_failed"
+    assert record["servicenow_ticket"] == ("INC0010001" if ticket_created else None)
+    assert record.get("servicenow_error") == (None if ticket_created else "ServiceNow unavailable")
+    assert record["success"] is False
+    assert record["job_id"] == "42"
+    assert record["job_status"] == job_status
+    assert record["timed_out"] is (job_status == "timed_out")
+    assert record["failure_stage"] == stage
+    assert record["failure_reason"] == reason
+    contract = Path(__file__).parents[3] / "contracts" / "ran-remediation-results.schema.json"
+    jsonschema.Draft202012Validator(json.loads(contract.read_text())).validate(record)
+
+
+@pytest.mark.asyncio
+async def test_graph_audits_a_launch_failure_without_escalating():
     graph = build_graph()
     audited = []
 
@@ -284,13 +383,16 @@ async def test_graph_failed_remediation_still_audits():
             "ran_remediation_service.nodes.audit.publish_remediation_record",
             side_effect=lambda p, **kw: audited.append(p) or 0,
         ),
+        patch("ran_remediation_service.nodes.escalate._invoke_tool", new_callable=AsyncMock) as invoke,
         patch("ran_remediation_service.nodes.notify.SLACK_ENABLED", False),
     ):
         result = await graph.ainvoke(_DOPPLER_SAMPLE)
 
     assert result["success"] is False
+    invoke.assert_not_awaited()
     assert len(audited) == 1
     assert audited[0]["success"] is False
+    assert audited[0]["remediation_action"] == "launch_template"
     assert audited[0]["incident_id"] == _DOPPLER_SAMPLE["incident_id"]
 
 

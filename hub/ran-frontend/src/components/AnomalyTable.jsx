@@ -118,7 +118,8 @@ export function AnomalyTable({ anomalies, baseUrl, onCleared }) {
                     : "ServiceNow ticket unavailable"}
                 </p>
               )}
-              {a.remediation_status === "failed" && a.remediation_failure_stage && (
+              {(a.remediation_status === "failed" || a.remediation_escalation_reason === "remediation_failed") &&
+                a.remediation_failure_stage && (
                 <p className="demo-error" role="status">
                   {a.remediation_failure_stage}: {a.remediation_failure_reason || "AAP failed"}
                   {a.remediation_timestamp && <> · {new Date(a.remediation_timestamp).toLocaleString()}</>}

@@ -142,6 +142,7 @@ async def test_classified_kpi_incident_reaches_expected_mock_outcome(outcome, st
         "recommended_fix": "apply Doppler shift response",
     }
     assert len(classified["kpi_window"]) == 128
+    expected_status = {"successful": "completed", "launch_error": "failed"}.get(outcome, "escalated")
     audited = []
     transport = httpx.ASGITransport(app=mock.app)
     async with httpx.AsyncClient(transport=transport, base_url="http://aap-mock/api/controller/v2") as aap:
@@ -149,6 +150,11 @@ async def test_classified_kpi_incident_reaches_expected_mock_outcome(outcome, st
             patch("ran_remediation_service.aap_client.get_http_client", return_value=aap),
             patch("ran_remediation_service.nodes.audit.publish_remediation_record", side_effect=lambda record: audited.append(record) or 0),
             patch("ran_remediation_service.nodes.notify.SLACK_ENABLED", False),
+            patch(
+                "ran_remediation_service.nodes.escalate._invoke_tool",
+                new_callable=AsyncMock,
+                return_value={"success": True, "ticket_number": "INC0010001"},
+            ),
             patch("ran_remediation_service.nodes.remediate.JOB_TIMEOUT_SECONDS", 0.01),
             patch("ran_remediation_service.nodes.remediate.POLL_INTERVAL_SECONDS", 0.001),
         ):
@@ -196,7 +202,7 @@ async def test_classified_kpi_incident_reaches_expected_mock_outcome(outcome, st
     assert incident["remediation_template_name"] == "ran-doppler-shift-response"
     assert incident["remediation_job_id"] == result["job_id"]
     assert incident["remediation_job_status"] == job_status
-    assert incident["remediation_status"] == ("completed" if outcome == "successful" else "failed")
+    assert incident["remediation_status"] == expected_status
     assert incident["remediation_failure_stage"] == stage
     assert incident["remediation_failure_reason"] == audited[0]["failure_reason"]
     assert incident["remediation_timestamp"]
@@ -216,7 +222,11 @@ async def test_classified_kpi_incident_reaches_expected_mock_outcome(outcome, st
             assert "Job ID:" not in card
         if stage:
             assert f"{stage}: {audited[0]['failure_reason']}" in card
-            assert "Remediation failed" in card
+            if expected_status == "escalated":
+                assert "Escalated" in card
+                assert "INC0010001" in card
+            else:
+                assert "Remediation failed" in card
         else:
             assert "Remediated" in card
 

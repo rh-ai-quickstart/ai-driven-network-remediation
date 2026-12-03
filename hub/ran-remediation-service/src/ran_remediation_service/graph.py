@@ -20,6 +20,10 @@ def _route_decision(state: RemediationState) -> Literal["escalate", "remediate"]
     return "escalate" if state.escalation_reason else "remediate"
 
 
+def _route_remediation(state: RemediationState) -> Literal["escalate", "notify"]:
+    return "escalate" if state.escalation_reason else "notify"
+
+
 def build_graph():
     graph = StateGraph(RemediationState)
 
@@ -31,7 +35,7 @@ def build_graph():
 
     graph.add_edge(START, "decide")
     graph.add_conditional_edges("decide", _route_decision)
-    graph.add_edge("remediate", "notify")
+    graph.add_conditional_edges("remediate", _route_remediation)
     graph.add_edge("escalate", "notify")
     graph.add_edge("notify", "audit")
     graph.add_edge("audit", END)
