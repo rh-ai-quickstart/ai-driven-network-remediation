@@ -314,16 +314,15 @@ def main(temp):
     [llama] = render("hub", charts["llama-stack"], "adnr-demo-user1", overlay_values)
     [probe] = llama["spec"]["template"]["spec"]["initContainers"]
     check_model_probe(probe["command"])
+    # Two-seat RHDP orders inject one LiteMaaS key; model-access copies it into
+    # each seat's adnr-maas Secret when existingMaaSSecret is unset.
     fixture["user"]["count"] = 2
     fixture["multi_user"]["users"].append({"username": "user2"})
     values = write_values(temp / "order.yaml", fixture)
-    rejected = subprocess.run(["helm", "template", "field-content", CHART, "-f", values], capture_output=True, text=True)
-    assert rejected.returncode and "existingMaaSSecret" in rejected.stderr
-    fixture["existingMaaSSecret"] = "seat-maas"
-    two = render("field-content", CHART, NAMESPACE, write_values(values, fixture))
+    two = render("field-content", CHART, NAMESPACE, values)
     for objects, seats, secret_name, owned_namespaces in [
         (one, ("user1",), "adnr-maas", ["adnr-demo-user1"]),
-        (two, ("user1", "user2"), "seat-maas", []),
+        (two, ("user1", "user2"), "adnr-maas", ["adnr-demo-user1", "adnr-demo-user2"]),
     ]:
         check_ai_bootstrap(objects)
         check_aap_order(objects, fixture, seats)
