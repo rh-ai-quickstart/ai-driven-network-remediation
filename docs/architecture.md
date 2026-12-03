@@ -5,7 +5,7 @@ This guide describes a deployment with all services and integrations configured 
 The system provides two incident-response workflows on a shared OpenShift hub:
 
 - **Network** investigates workload failures on OpenShift, retrieves runbooks, diagnoses the problem, and chooses automation or ServiceNow escalation.
-- **RAN** (radio access network) detects unusual radio performance measurements with an ML predictor, uses reference documents and a language model to explain them, and selects an automation job.
+- **RAN** (radio access network) detects unusual radio performance measurements with an ML predictor, uses reference documents and a language model to explain them, and chooses automation or ServiceNow escalation.
 
 The workflows have separate services, Kafka topics, and dashboards. They share infrastructure and model access, but process incidents independently. Dashboard navigation connects the two applications; there is no cross-workflow incident correlation.
 
@@ -13,7 +13,7 @@ For deployment instructions, follow the [main README](../README.md).
 
 ## System boundaries
 
-The hub hosts the application services, Kafka, Llama Stack, document ingestion, and storage. Llama Stack provides language-model access, document retrieval, and the Network workflow's Model Context Protocol (MCP) tool gateway. The language model and RAN ML predictor are separately hosted endpoints; the hub chart does not deploy their inference workloads.
+The hub hosts the application services, Kafka, Llama Stack, document ingestion, and storage. Llama Stack provides language-model access, document retrieval, and the Model Context Protocol (MCP) tool gateway used by both workflows. The language model and RAN ML predictor are separately hosted endpoints; the hub chart does not deploy their inference workloads.
 
 ```mermaid
 flowchart TB
@@ -43,7 +43,7 @@ flowchart TB
 
 In these diagrams, solid arrows show event or processing flow; dashed arrows show supporting dependencies or API calls. The edge healer acts locally on workloads; RAN measurements come from a separate producer.
 
-Ansible Automation Platform (AAP) executes remediation playbooks. ServiceNow records Network incidents that require escalation.
+Ansible Automation Platform (AAP) executes remediation playbooks. ServiceNow records escalations from both workflows.
 
 ## Network: from workload alert to recorded outcome
 
@@ -87,7 +87,7 @@ The Network dashboard's `chatbot-service` backend reads recent audit records, pr
 
 See [Graph Nodes](graph-nodes.md) for the node reference.
 
-## RAN: from measurements to diagnosis and automation
+## RAN: from measurements to remediation or escalation
 
 RAN separates detection, explanation, and action into three services. Its input is a complete TelecomTS-format KPI window: **128 timesteps across 18 measurement channels**, plus incident, zone, and application context. A measurement producer supplies this data to the detector through Kafka.
 
@@ -96,12 +96,13 @@ flowchart TB
     IN["Radio measurement producer"]
     AD["ran-anomaly-detector<br/>Detect anomalous windows"]
     RCA["ran-rca-service<br/>Retrieve documents and diagnose"]
-    ACT["ran-remediation-service<br/>Select template and run job"]
+    ACT["ran-remediation-service<br/>Run AAP job or escalate"]
     BFF["ran-chatbot-service<br/>Join diagnosis and outcome"]
     UI["RAN dashboard and chat"]
     ML["Mantis ML predictor"]
     LS["Llama Stack<br/>Reference retrieval and LLM"]
     AAP["AAP controller"]
+    SN["ServiceNow via Llama Stack MCP"]
     IN -->|"ran-combined-metrics"| AD
     AD -->|"ran-anomalies"| RCA
     RCA -->|"ran-anomalies-enriched"| ACT
@@ -111,14 +112,17 @@ flowchart TB
     AD -. "POST /v1/detect" .-> ML
     RCA -. "retrieval and diagnosis" .-> LS
     ACT -. "launch and poll" .-> AAP
+    ACT -. "create incident" .-> SN
 ```
 
 Labels between RAN services are Kafka topics. The two consumers of enriched anomalies use independent subscriptions: remediation can run while the dashboard displays the diagnosis.
 
 1. **Detect.** `ran-anomaly-detector` consumes `ran-combined-metrics` and sends the KPI window to the separately hosted Mantis predictor. The supplied predictor encodes the measurements and applies a trained binary classifier, returning `normal` or `anomalous` with confidence. Only anomalous windows are published to `ran-anomalies`.
-2. **Explain.** `ran-rca-service` searches `telco_oran_docs` using anomaly context and KPI summaries. Through Llama Stack, the language model examines measurement statistics and reference snippets, then returns a root-cause category, explanation, and recommended fix. These are published to `ran-anomalies-enriched`. Detection confidence belongs to the ML classifier, not to the language-model diagnosis. If diagnosis fails, the record continues with category `unknown` and empty explanation/fix fields.
-3. **Act.** `ran-remediation-service` maps the root-cause category to a `ran-*` AAP template, passes the incident context, and calls the controller REST API directly. It polls the job, notifies Slack, and publishes the outcome to `ran-remediation-results`. Unknown categories use `ran-generic-remediation`. This workflow has no Network-style confidence gate, ServiceNow escalation, or Lightspeed branch.
-4. **Display.** `ran-chatbot-service` buffers enriched anomalies and remediation results, joining them by `incident_id` for `/api/anomalies`. The frontend polls that API and shows diagnosis and completed/failed remediation status. Its grid groups anomalies by **zone and application**; green cells mean no buffered anomaly, not measured radio health. Chat uses recent diagnoses and job outcomes with the language model. Job success does not include a subsequent measurement-based check that radio service recovered.
+2. **Explain.** The RCA classifier supplies the root-cause category and confidence. `ran-rca-service` searches `telco_oran_docs` using anomaly context and KPI summaries. Through Llama Stack, the language model uses the classification, measurement statistics, and reference snippets to explain the cause and recommend a fix. The classification and any explanation are published to `ran-anomalies-enriched`. A classifier failure produces a status event and stops before remediation.
+3. **Act.** `ran-remediation-service` launches an existing `ran-*` AAP template through the controller REST API when RCA confidence meets the threshold and the category is on the automation allowlist. Low-confidence, manual, and unrecognized classifications go straight to ServiceNow. A launched AAP job that fails, cannot be polled, or times out also escalates. Both paths reach Slack notification and publish the outcome to `ran-remediation-results`.
+4. **Display.** `ran-chatbot-service` buffers enriched anomalies and remediation results, joining them by `incident_id` for `/api/anomalies`. The frontend polls that API and shows the diagnosis and a completed, failed, or escalated outcome, with the ticket number when available. Its grid groups anomalies by **zone and application**. Green cells indicate the absence of a buffered anomaly. Chat uses recent diagnoses and job outcomes with the language model. Job success does not include a subsequent measurement-based check that radio service recovered.
+
+Telco deliberately omits the LLM playbook-generation step available to Network through Lightspeed. Generating a new RAN playbook would expand the scope of Telco automation beyond the allowlist and bypass the human review these escalation triggers call for.
 
 See the component guides for [detection](telco-oran-anomaly-detection.md), [root-cause analysis](telco-oran-rca.md), and [remediation](telco-oran-remediation.md), and the [predictor guide](../model-serving/ran-ml-service/README.md) for model hosting.
 
@@ -126,7 +130,7 @@ See the component guides for [detection](telco-oran-anomaly-detection.md), [root
 
 **Document ingestion** prepares both reference collections. On startup, it syncs packaged Network runbooks and converted RAN reference documents into S3-compatible **s4** object storage. It then uploads and chunks that content through Llama Stack into separate pgvector-backed stores: `noc_runbooks` and `telco_oran_docs`. Llama Stack supplies the embedding provider and vector search; the language model receives retrieved text as context. Ingestion rebuilds each vector store from its source corpus. See the [ingestion component](../hub/ingestion-pipeline/README.md) and [RAG guide](autorag.md).
 
-**Shared infrastructure does not merge workflows.** Both use the same Kafka broker, Llama Stack service, and PostgreSQL/pgvector instance. Both workflows send automation requests to AAP. Their deployments, consumers, reference collections, and event contracts remain separate. Network tools reach OpenShift, AAP, ServiceNow, Kafka, and Loki through MCP; RAN automation calls AAP directly.
+**Shared infrastructure does not merge workflows.** Both use the same Kafka broker, Llama Stack service, and PostgreSQL/pgvector instance. Both workflows send automation requests to AAP and create incidents through the shared ServiceNow MCP toolgroup. Their deployments, consumers, reference collections, and event contracts remain separate. Network also reaches OpenShift, AAP, Kafka, and Loki through MCP. RAN automation calls AAP directly.
 
 **Dashboard navigation** uses links between the `hub-frontend` and `hub-ran-frontend` routes. Each frontend proxies API requests to its own chatbot backend. The links derive the sibling hostname from the default route names; they do not transfer incident context or combine incident lists. OpenShift authentication controls dashboard access.
 
@@ -148,6 +152,6 @@ The hub runs both incident-processing workflows and their shared infrastructure.
 
 The **edge fast-path healer** handles local Network remediation. Its watcher detects recent out-of-memory terminations or an unsafe memory limit on the target deployment and calls a local runner. The runner updates memory resources and rollout annotations, subject to a cooldown, without waiting for hub inference or AAP. Hub logic checks recent remediation annotations to avoid duplicate actions and suppresses forwarded-log feedback during cooldown. See the [healer guide](edge-fast-path-healer.md).
 
-The language model and Mantis predictor serve inference through separate endpoints. AAP holds execution credentials, inventories, and job templates; Gitea stores Network playbooks. Network invokes automation through AAP MCP, while RAN calls the controller API directly using its `ran-*` templates. ServiceNow handles Network escalation, and Slack receives workflow notifications.
+The language model and Mantis predictor serve inference through separate endpoints. AAP holds execution credentials, inventories, and job templates; Gitea stores Network playbooks. Network invokes automation through AAP MCP, while RAN calls the controller API directly using its `ran-*` templates. Slack receives notifications from both workflows.
 
 See the [topology guide](multi-cluster-deploy.md) for cluster setup and the [AAP integration guide](../hub/mcp-servers/mcp-aap/README.md) for controller configuration.
