@@ -4,8 +4,6 @@ Investigate infrastructure failures and radio anomalies, run remediation playboo
 
 **[Deploy on your own OpenShift cluster → Single-cluster deployment guide](docs/single-cluster-deploy.md)**
 
-**Red Hat Demo Platform (demo with simulated automation) → [RHDP deployment guide](docs/rhdp-deployment.md)**
-
 [![Apache 2.0 license](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
 ## Description
