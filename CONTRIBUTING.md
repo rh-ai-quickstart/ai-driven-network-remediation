@@ -16,6 +16,7 @@ Edit `.env` before loading it:
 
 - Set `ADNR_LLM_ID`, `ADNR_LLM_URL`, and `ADNR_LLM_TOKEN` to your real model configuration.
 - Set `ADNR_DETECT_INFERENCE_URL` and, when required, `ADNR_DETECT_TOKEN` for RAN. To work on Network alone, set `ENABLE_TELCO_ORAN=false` instead.
+- Set `ADNR_CLASSIFY_INFERENCE_URL` for the RAN remediation and escalation demos. See the [Telco model endpoints](docs/single-cluster-deploy.md#model-endpoints).
 - Set `ENABLE_AAP_MOCK=true` and `ENABLE_SERVICENOW_MOCK=true` for development. Leave `AAP_SECRET_NAME` unset so Make can create the mock credentials. Remove real integration URL overrides from `HELM_EXTRA_ARGS` and `GITEA_URL` when reusing a configuration.
 - Keep `CLUSTER_COUNT=1` for a single development cluster. Use dedicated `NAMESPACE` and `EDGE_NAMESPACE` values; teardown deletes both namespaces and their data.
 
@@ -55,7 +56,7 @@ oc get route hub-ran-frontend -n "$NAMESPACE" -o jsonpath='https://{.spec.host}{
 Check both mock deployments for each profile. Run the dashboard checks for the profiles you enabled. These resource names assume the default Helm release name, `hub`.
 
 - In Network, select **Trigger CrashLoop Demo** and follow the incident. This publishes a synthetic alert; it does not crash a workload.
-- In RAN, select **Antenna Failure** under **Demo Mode** and follow detection, diagnosis, and remediation. This sends a public lab trace through the real inference pipeline.
+- In RAN, select **Faulty Handover Algorithm (Too Frequent)** under **Demo Mode** and follow detection, diagnosis, and automated remediation. This sends a public lab trace through the real inference pipeline.
 
 Mock job success confirms simulated automation, not an actual repair. Mock ServiceNow incidents are stored in memory and are lost on restart. The AAP mock also holds its job records in memory. Mocks do not make the entire deployment inert: cluster access remains real, and the [edge fast-path healer](docs/edge-fast-path-healer.md) can modify workloads independently of AAP.
 
@@ -66,16 +67,25 @@ to subsequent launches of that template until changed or the mock restarts.
 the mock service to `localhost:8080`:
 
 ```bash
-curl -X PATCH http://localhost:8080/api/controller/v2/job_templates/9/ \
+curl -X PATCH http://localhost:8080/api/controller/v2/job_templates/15/ \
   -H 'Content-Type: application/json' -d '{"mock_outcome":"failed"}'
-# Trigger the Antenna Failure demo and inspect its incident card.
-curl -X PATCH http://localhost:8080/api/controller/v2/job_templates/9/ \
+# Trigger Faulty Handover Algorithm (Too Frequent) and inspect its incident card.
+curl -X PATCH http://localhost:8080/api/controller/v2/job_templates/15/ \
   -H 'Content-Type: application/json' -d '{"mock_outcome":"successful"}'
 ```
 
-Template 9 is the seeded `ran-cell-recovery` template. A missing template or
+Template 15 is the seeded `ran-handover-stabilization` template. A missing template or
 launch error leaves the chosen template on the incident without a job ID;
 timeout and failed-job outcomes include the launched job ID.
+
+To demo a human handoff, enable [Telco Slack notifications](docs/telco-oran-remediation.md#enable-slack-notifications)
+and select **Antenna Failure** under **Demo Mode**. The dashboard shows **Escalated**
+and the ticket number, and Slack posts an amber message with the same number.
+For clickable links with the mock, install with `ENABLE_SERVICENOW_MOCK=true`
+and `SERVICENOW_INSTANCE_URL=http://localhost:8015`, then run
+`oc port-forward -n "$NAMESPACE" svc/servicenow-mock 8015:8080` on the
+presenter's machine. The Slack link opens the mock ticket after signing in
+with the mock's Basic Auth credentials.
 
 If diagnosis does not complete, inspect the relevant logs and check the model endpoints:
 

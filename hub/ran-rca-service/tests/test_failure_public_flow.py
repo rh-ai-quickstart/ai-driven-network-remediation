@@ -184,12 +184,12 @@ def test_kpi_window_llm_failure_still_launches_cell_recovery_and_reaches_card_an
     monkeypatch.syspath_prepend(str(ROOT / "hub/telco-oran/src"))
     monkeypatch.syspath_prepend(str(ROOT / "hub/ran-chatbot-service/src"))
     from ran_chatbot_service import app
-    from ran_chatbot_service.chat import format_chat_reply
     from ran_chatbot_service.models import EnrichedAnomaly, IncidentStatus
 
     with (
         patch("ran_chatbot_service.AnomaliesConsumer"),
         patch("ran_chatbot_service.RemediationConsumer"),
+        patch("ran_chatbot_service.call_model", new_callable=AsyncMock, return_value=("invented explanation", "live")),
         TestClient(app) as client,
     ):
         client.app.state.recent_anomalies.append(EnrichedAnomaly.model_validate(enriched))
@@ -202,6 +202,9 @@ def test_kpi_window_llm_failure_still_launches_cell_recovery_and_reaches_card_an
         assert response.status_code == 200
         assert response.json()["count"] == 1
         incident = response.json()["anomalies"][0]
+        chat = client.post("/api/chat", json={"message": "What happened to test-001?"})
+        assert chat.status_code == 200
+        reply = chat.json()["reply"]
 
     assert incident["root_cause"] == incident["recommended_fix"] == ""
     assert incident["incident_status"]["stage"] == "rca_explanation"
@@ -215,7 +218,6 @@ def test_kpi_window_llm_failure_still_launches_cell_recovery_and_reaches_card_an
     assert "Job outcome: successful" in rendered
     assert "LLM Explanation</span><p>unavailable</p>" in rendered
     assert "Recommended Fix</span><p>unavailable</p>" in rendered
-    reply = format_chat_reply("What happened to test-001?", "invented explanation", [EnrichedAnomaly.model_validate(enriched)])
     assert "LLM Explanation:\n- unavailable" in reply
     assert "Recommended Fix:\n- unavailable" in reply
     assert "invented explanation" not in reply

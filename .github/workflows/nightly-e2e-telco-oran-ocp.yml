@@ -14,6 +14,10 @@ env:
   REGISTRY: ${{ vars.QUAY_REPOSITORY }}
   VERSION: ${{ github.sha }}
   CONTAINER_TOOL: docker
+  ENABLE_TELCO_ORAN: "true"
+  ENABLE_NETWORK_REMEDIATION: "false"
+  ENABLE_AAP_MOCK: "true"
+  ENABLE_SERVICENOW_MOCK: "true"
   ADNR_CLASSIFY_INFERENCE_URL: http://ran-rca-ml-service-predictor.model-serving.svc.cluster.local/v1/classify
 
 jobs:
@@ -94,12 +98,11 @@ jobs:
           username: ${{ vars.QUAY_USER }}
           password: ${{ secrets.QUAY_TOKEN }}
 
-      - name: Build and push RCA images from this commit
+      - name: Build and push Telco and mock images from this commit
         shell: bash
         run: |
-          make build-ran-rca-image build-ran-chatbot-image build-ran-ml-service-image
-          docker push "${REGISTRY}/noc-ran-rca-service:${VERSION}"
-          docker push "${REGISTRY}/noc-ran-chatbot-service:${VERSION}"
+          make build-all-images build-ran-ml-service-image
+          make push-all-images
           docker push "${REGISTRY}/noc-ran-ml-service:${VERSION}"
 
       - name: Log into the cluster
@@ -151,8 +154,6 @@ jobs:
         shell: bash
         run: |
           make helm-install \
-            ENABLE_TELCO_ORAN=true \
-            ENABLE_NETWORK_REMEDIATION=false \
             EDGE_RBAC_ENABLED=false \
             ROUTES_ENABLED=false \
             AUTO_INGEST_ON_STARTUP=false \

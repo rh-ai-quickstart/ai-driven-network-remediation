@@ -159,7 +159,10 @@ async def test_graph_escalates_to_servicenow_without_launching_aap(anomaly, reas
         ) as invoke,
         patch("ran_remediation_service.nodes.escalate.SERVICENOW_ASSIGNMENT_GROUP", "RAN-NOC"),
         patch("ran_remediation_service.nodes.audit.publish_remediation_record", return_value=0) as publish,
-        patch("ran_remediation_service.nodes.notify.SLACK_ENABLED", False),
+        patch("ran_remediation_service.nodes.notify.SLACK_ENABLED", True),
+        patch("ran_remediation_service.nodes.notify.SLACK_BOT_TOKEN", "test"),
+        patch("ran_remediation_service.nodes.notify.SERVICENOW_INSTANCE_URL", "https://tickets.example.test"),
+        patch("ran_remediation_service.nodes.notify.WebClient") as slack_client,
     ):
         result = await build_graph().ainvoke(anomaly)
 
@@ -180,6 +183,22 @@ async def test_graph_escalates_to_servicenow_without_launching_aap(anomaly, reas
     assert f"Anomaly Detection Confidence: {anomaly['ad_confidence']}" in args["description"]
     assert f"RCA Confidence: {anomaly['ml_confidence']}" in args["description"]
 
+    post_message = slack_client.return_value.chat_postMessage
+    post_message.assert_called_once()
+    message = post_message.call_args.kwargs
+    assert "escalated" in message["text"]
+    attachment, = message["attachments"]
+    assert attachment["color"] == "#FFAA00"
+    fields = [field["text"] for block in attachment["blocks"] for field in block.get("fields", [])]
+    assert fields == [
+        f"*Incident ID:*\n{anomaly['incident_id']}",
+        f"*Zone:*\n{zone}",
+        f"*Application:*\n{app}",
+        f"*Escalation reason:*\n{reason}",
+        "*Ticket:*\n<https://tickets.example.test/nav_to.do?uri=incident.do%3Fsysparm_query%3Dnumber%3DINC0010001|INC0010001>",
+        f"*Priority:*\n{priority}",
+    ]
+
     assert result["servicenow_ticket"] == "INC0010001"
     publish.assert_called_once()
     record = publish.call_args.args[0]
@@ -192,6 +211,7 @@ async def test_graph_escalates_to_servicenow_without_launching_aap(anomaly, reas
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("slack_unavailable", [False, True], ids=["slack-available", "slack-unavailable"])
 @pytest.mark.parametrize(
     "tool_result",
     [
@@ -199,7 +219,7 @@ async def test_graph_escalates_to_servicenow_without_launching_aap(anomaly, reas
         {"side_effect": RuntimeError("ServiceNow unavailable")},
     ],
 )
-async def test_graph_audits_a_servicenow_failure_and_continues_to_notify(tool_result):
+async def test_graph_audits_a_servicenow_failure_and_continues_to_notify(tool_result, slack_unavailable):
     with (
         patch("ran_remediation_service.nodes.remediate.launch_job", new_callable=AsyncMock) as launch,
         patch("ran_remediation_service.nodes.escalate._invoke_tool", new_callable=AsyncMock, **tool_result),
@@ -208,10 +228,18 @@ async def test_graph_audits_a_servicenow_failure_and_continues_to_notify(tool_re
         patch("ran_remediation_service.nodes.notify.SLACK_BOT_TOKEN", "test"),
         patch("ran_remediation_service.nodes.notify.WebClient") as slack_client,
     ):
+        post_message = slack_client.return_value.chat_postMessage
+        if slack_unavailable:
+            post_message.side_effect = OSError("Slack unavailable")
         await build_graph().ainvoke(_ANTENNA_SAMPLE)
 
     launch.assert_not_awaited()
-    slack_client.return_value.chat_postMessage.assert_called_once()
+    post_message.assert_called_once()
+    attachment, = post_message.call_args.kwargs["attachments"]
+    assert attachment["color"] == "#FFAA00"
+    fields = [field["text"] for block in attachment["blocks"] for field in block.get("fields", [])]
+    assert "*Ticket:*\nServiceNow ticket creation failed." in fields
+    assert all("nav_to.do" not in field for field in fields)
     publish.assert_called_once()
     record = publish.call_args.args[0]
     assert record["remediation_action"] == "escalate"
