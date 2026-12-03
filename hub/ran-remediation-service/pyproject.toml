@@ -43,6 +43,7 @@ dev = [
     "pytest-asyncio>=1.4.0",
     "pytest-cov>=6.0",
     "respx>=0.22",
+    "rfc3339-validator>=0.1.4",
 ]
 
 [tool.coverage.run]

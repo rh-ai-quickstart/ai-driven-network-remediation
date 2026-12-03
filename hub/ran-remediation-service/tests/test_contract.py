@@ -42,6 +42,31 @@ def test_every_contract_root_cause_category_has_exactly_one_remediation_outcome(
             "failure_stage": "servicenow_escalation",
             "failure_reason": "ServiceNow unavailable",
         },
+        pytest.param(
+            {
+                "escalation_reason": "remediation_failed",
+                "template_name": "ran-load-balance",
+                "job_id": "42",
+                "job_status": "failed",
+                "failure_stage": "aap_job",
+                "failure_reason": "AAP job finished with status failed",
+                "servicenow_ticket": "INC0010003",
+            },
+            id="remediation_failed_with_ticket",
+        ),
+        pytest.param(
+            {
+                "escalation_reason": "remediation_failed",
+                "template_name": "ran-load-balance",
+                "job_id": "42",
+                "job_status": "failed",
+                "failure_stage": "aap_job",
+                "failure_reason": "AAP job finished with status failed",
+                "servicenow_ticket": None,
+                "servicenow_error": "ServiceNow unavailable",
+            },
+            id="remediation_failed_with_servicenow_error",
+        ),
     ],
 )
 def test_published_remediation_result_matches_contract(outcome):
