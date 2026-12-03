@@ -6,6 +6,7 @@ from unittest.mock import patch
 from unittest.mock import patch as sync_patch
 
 import pytest
+from ran_remediation_service import config
 from ran_remediation_service.aap_client import AAPError
 from ran_remediation_service.graph import build_graph
 from ran_remediation_service.models import RemediationState
@@ -33,6 +34,7 @@ _DOPPLER_SAMPLE = {
     "application": "Twitch",
     "ad_label": "anomalous",
     "ad_confidence": 0.9999,
+    "ml_confidence": 0.95,
     "root_cause_category": "Doppler Shift (Severe)",
     "root_cause": "High Doppler spread destabilized the link.",
     "recommended_fix": "Apply the Doppler shift response.",
@@ -44,7 +46,7 @@ _GENERIC_SAMPLE = {
     "application": "YouTube",
     "ad_label": "anomalous",
     "ad_confidence": 0.88,
-    "ml_confidence": 0.27,
+    "ml_confidence": 0.95,
     "root_cause_category": "unknown",
     "root_cause": "Undetermined anomaly — no specific pattern matched.",
     "recommended_fix": "Check system logs.",
@@ -73,14 +75,14 @@ def _patch_aap(job_id: int, output: str):
 
 
 @pytest.mark.asyncio
-async def test_graph_successful_remediation():
+async def test_graph_remediates_at_the_default_confidence_threshold():
     with (
         _patch_aap(10, "ok=2 changed=1"),
         patch("ran_remediation_service.nodes.escalate._invoke_tool", new_callable=AsyncMock) as invoke,
         patch("ran_remediation_service.nodes.audit.publish_remediation_record", return_value=0) as publish,
         patch("ran_remediation_service.nodes.notify.SLACK_ENABLED", False),
     ):
-        result = await build_graph().ainvoke(_DOPPLER_SAMPLE)
+        result = await build_graph().ainvoke({**_DOPPLER_SAMPLE, "ml_confidence": 0.80})
 
     assert result["template_name"] == "ran-doppler-shift-response"
     assert result["success"] is True
@@ -120,12 +122,12 @@ async def test_graph_launches_doppler_response_when_llm_explanation_is_unavailab
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("label", ["Co-Channel Interference (Mild)", "Co-Channel Interference (Severe)"])
-async def test_graph_launches_interference_mock_job_for_either_low_confidence_label(label):
+async def test_graph_launches_interference_mock_job_just_above_the_threshold(label):
     graph = build_graph()
     enriched = {
         **_ANTENNA_SAMPLE,
         "root_cause_category": label,
-        "ml_confidence": 0.001,
+        "ml_confidence": 0.801,
     }
     with (
         patch("ran_remediation_service.nodes.remediate.launch_job", new_callable=AsyncMock, return_value=21) as launch,
@@ -146,10 +148,25 @@ async def test_graph_launches_interference_mock_job_for_either_low_confidence_la
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("anomaly", "reason", "priority"),
-    [(_ANTENNA_SAMPLE, "manual_category", 2), (_GENERIC_SAMPLE, "unknown_category", 3)],
+    ("anomaly", "reason", "priority", "threshold"),
+    [
+        pytest.param(_ANTENNA_SAMPLE, "manual_category", 2, None, id="manual-category"),
+        pytest.param(_GENERIC_SAMPLE, "unknown_category", 3, None, id="unknown-category"),
+        pytest.param(
+            {**_DOPPLER_SAMPLE, "ml_confidence": 0.799}, "low_confidence", 3, None, id="below-default-threshold"
+        ),
+        pytest.param(
+            {**_DOPPLER_SAMPLE, "ml_confidence": 0.849}, "low_confidence", 3, 0.85, id="below-custom-threshold"
+        ),
+        pytest.param(
+            {**_ANTENNA_SAMPLE, "ml_confidence": 0.799}, "low_confidence", 3, None, id="uncertain-hardware-fault"
+        ),
+    ],
 )
-async def test_graph_escalates_to_servicenow_without_launching_aap(anomaly, reason, priority):
+async def test_graph_escalates_to_servicenow_without_launching_aap(anomaly, reason, priority, threshold, monkeypatch):
+    if threshold is not None:
+        monkeypatch.setattr(config, "RCA_CONFIDENCE_THRESHOLD", threshold)
+
     with (
         patch("ran_remediation_service.nodes.remediate.launch_job", new_callable=AsyncMock) as launch,
         patch(
@@ -182,6 +199,8 @@ async def test_graph_escalates_to_servicenow_without_launching_aap(anomaly, reas
     assert f"Application: {app}" in args["description"]
     assert f"Anomaly Detection Confidence: {anomaly['ad_confidence']}" in args["description"]
     assert f"RCA Confidence: {anomaly['ml_confidence']}" in args["description"]
+    if reason == "low_confidence":
+        assert "Investigate the classification before taking action." in args["description"]
 
     post_message = slack_client.return_value.chat_postMessage
     post_message.assert_called_once()

@@ -141,6 +141,7 @@ ranRemediationService:
   env:
     # Same controller as Network; Make overrides this when ENABLE_AAP_MOCK=true.
     aapUrl: "http://aap.aap.svc"
+    rcaConfidenceThreshold: "0.80"
     kafkaBootstrap: "kafka:9092"
     kafkaEnrichedTopic: "ran-anomalies-enriched"
     kafkaRemediationTopic: "ran-remediation-results"

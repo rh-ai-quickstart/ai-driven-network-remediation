@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-EscalationReason = Literal["manual_category", "unknown_category"]
+EscalationReason = Literal["manual_category", "unknown_category", "low_confidence"]
 
 
 class RemediationState(BaseModel):

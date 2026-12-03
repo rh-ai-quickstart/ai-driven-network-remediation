@@ -60,6 +60,9 @@ async def escalate_node(state: RemediationState) -> dict:
             "",
         ]
     )
+    if state.escalation_reason == "low_confidence":
+        description += "\nRCA confidence is below the automation threshold. Investigate the classification before taking action."
+
     logger.info("Creating RAN ServiceNow incident: incident_id={} {}", state.incident_id, short_description)
     try:
         result = await _invoke_tool(
