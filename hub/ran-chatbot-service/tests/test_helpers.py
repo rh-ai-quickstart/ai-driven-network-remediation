@@ -110,6 +110,8 @@ class TestBuildChatContext:
         assert "test-001: escalated for human follow-up" in prompt
         assert "manual category" in prompt
         assert (sample_escalation["servicenow_ticket"] or "ServiceNow ticket unavailable") in prompt
+        if not sample_escalation["servicenow_ticket"]:
+            assert "ServiceNow ticket unavailable: ServiceNow unavailable" in prompt
         assert "test-001: failed" not in prompt
 
     def test_uses_the_five_most_recent_remediations(self, sample_remediation):

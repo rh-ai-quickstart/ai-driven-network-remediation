@@ -39,6 +39,8 @@ class RemediationState(BaseModel):
     output_summary: str = ""
     failure_stage: str = ""
     failure_reason: str = ""
+
+    # Overwritten by the node that records the final outcome.
     timestamp: str = ""
 
     # ── Set by audit node ─────────────────────────────────────────

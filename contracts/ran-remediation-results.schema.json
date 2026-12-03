@@ -26,7 +26,7 @@
     "servicenow_error": {
       "type": "string",
       "minLength": 1,
-      "description": "Ticket creation error when escalation follows a failed AAP job."
+      "description": "ServiceNow ticket creation error for an escalation."
     },
     "escalation_reason": {"enum": ["manual_category", "unknown_category", "low_confidence", "remediation_failed", null]},
     "template_name": {"type": "string"},
@@ -62,15 +62,12 @@
         "template_name": {"const": ""},
         "job_id": {"const": ""},
         "job_status": {"const": ""},
-        "timed_out": {"const": false}
+        "timed_out": {"const": false},
+        "failure_stage": {"const": ""},
+        "failure_reason": {"const": ""}
       },
       "if": {"properties": {"servicenow_ticket": {"type": "null"}}},
-      "then": {
-        "properties": {
-          "failure_stage": {"const": "servicenow_escalation"},
-          "failure_reason": {"minLength": 1}
-        }
-      }
+      "then": {"required": ["servicenow_error"]}
     }
   },
   "else": {

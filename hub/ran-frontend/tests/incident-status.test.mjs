@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { renderIncidentCard } from "./render-incident-card.mjs";
+import { renderCellBandGrid, renderIncidentCard } from "./render-incident-card.mjs";
 
 test("classification failure appears on its incident card without a job", () => {
   const html = renderIncidentCard({
@@ -90,6 +90,16 @@ test("AAP failure shows attempted template, job, stage, reason, and time", () =>
   assert.match(html, /Remediation failed/);
 });
 
+test("an unknown remediation outcome is shown as pending in the card and grid", async () => {
+  const anomaly = {
+    incident_id: "pending-001", zone: "A", application: "Twitch", ad_confidence: 0.94,
+    remediation_status: "pending",
+  };
+
+  assert.match(renderIncidentCard(anomaly), /class="remediation-badge pending"[^>]*>[^<]*Remediation pending/);
+  assert.match(await renderCellBandGrid(anomaly), /aria-label="Pending"/);
+});
+
 for (const ticket of ["INC0012345", null]) {
   test(`escalated incident shows the handoff ${ticket ? "with" : "without"} a ticket`, () => {
     const html = renderIncidentCard({
@@ -97,12 +107,17 @@ for (const ticket of ["INC0012345", null]) {
       remediation_status: "escalated",
       remediation_escalation_reason: "manual_category",
       remediation_servicenow_ticket: ticket,
-      remediation_failure_stage: ticket ? "" : "servicenow_escalation",
+      remediation_servicenow_error: ticket ? null : "ServiceNow unavailable",
     });
 
     assert.match(html, /class="remediation-badge escalated"[^>]*>[^<]*Escalated/);
     assert.match(html, /Escalation reason: manual category/);
-    assert.match(html, ticket ? /ServiceNow ticket: INC0012345/ : /ServiceNow ticket unavailable/);
-    assert.doesNotMatch(html, /Remediation failed|demo-error/);
+    if (ticket) {
+      assert.match(html, /ServiceNow ticket: INC0012345/);
+      assert.doesNotMatch(html, /demo-error/);
+    } else {
+      assert.match(html, /class="demo-error"[^>]*>ServiceNow ticket unavailable: ServiceNow unavailable/);
+    }
+    assert.doesNotMatch(html, /Remediation failed/);
   });
 }

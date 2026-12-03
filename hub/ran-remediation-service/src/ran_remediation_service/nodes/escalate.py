@@ -25,19 +25,26 @@ async def _invoke_tool(tool_name: str, arguments: dict) -> dict[str, Any]:
         response = await client.post("/v1/tool-runtime/invoke", json={"tool_name": tool_name, "kwargs": arguments})
         response.raise_for_status()
 
-    result = response.json()
-    if result.get("error_message"):
-        return {"success": False, "error": result["error_message"]}
+    try:
+        result = response.json()
+        if result.get("error_message"):
+            return {"success": False, "error": result["error_message"]}
 
-    content = result.get("content") or []
-    if isinstance(content, str):
-        text = content
-    else:
-        text = next((block["text"] for block in content if isinstance(block, dict) and block.get("type") == "text"), "")
-    if error_code := result.get("error_code"):
-        return {"success": False, "error": text.strip() or f"ServiceNow tool returned error code {error_code}"}
+        content = result.get("content") or []
+        if isinstance(content, str):
+            text = content
+        else:
+            text = next(
+                (block["text"] for block in content if isinstance(block, dict) and block.get("type") == "text"),
+                "",
+            )
+        if error_code := result.get("error_code"):
+            return {"success": False, "error": text.strip() or f"ServiceNow tool returned error code {error_code}"}
 
-    payload = json.loads(text) if text else {}
+        payload = json.loads(text) if text else {}
+    except json.JSONDecodeError as exc:
+        return {"success": False, "error": f"unparseable response: {exc.doc[:200]}"}
+
     if not isinstance(payload, dict):
         raise TypeError("ServiceNow tool response must be a JSON object")
     return payload
@@ -91,14 +98,11 @@ async def escalate_node(state: RemediationState) -> dict:
     except Exception as exc:  # noqa: BLE001 - Keep auditing if ticket creation fails.
         reason = str(exc) or type(exc).__name__
         logger.warning("RAN ServiceNow escalation failed: incident_id={} error={}", state.incident_id, reason)
-        if state.escalation_reason == "remediation_failed":
-            return {"servicenow_ticket": None, "servicenow_error": reason}
         return {
             "servicenow_ticket": None,
-            "failure_stage": "servicenow_escalation",
-            "failure_reason": reason,
+            "servicenow_error": reason,
             "timestamp": now_iso(),
         }
 
     logger.info("RAN ServiceNow ticket created: incident_id={} ticket={}", state.incident_id, ticket)
-    return {"servicenow_ticket": ticket, "timestamp": state.timestamp or now_iso()}
+    return {"servicenow_ticket": ticket, "timestamp": now_iso()}

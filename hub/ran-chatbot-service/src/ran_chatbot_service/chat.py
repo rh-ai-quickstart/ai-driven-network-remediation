@@ -8,7 +8,7 @@ import re
 import httpx
 
 from .config import MODEL_API_URL, MODEL_MAX_TOKENS, MODEL_NAME
-from .models import EnrichedAnomaly, ModelSource, get_remediation_status
+from .models import EnrichedAnomaly, ModelSource, get_remediation_status, get_servicenow_error
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +60,11 @@ def _describe_escalation(record: dict) -> str:
     details = ["escalated for human follow-up"]
     if reason:
         details.append(f"reason: {reason.replace('_', ' ')}")
-    details.append(f"ServiceNow ticket {ticket}" if ticket else "ServiceNow ticket unavailable")
+    if ticket:
+        details.append(f"ServiceNow ticket {ticket}")
+    else:
+        error = get_servicenow_error(record)
+        details.append(f"ServiceNow ticket unavailable: {error}" if error else "ServiceNow ticket unavailable")
     return " · ".join(details)
 
 
@@ -75,7 +79,7 @@ def _format_remediations(remediations: list[dict]) -> str:
             lines.append(f"  - Incident {r.get('incident_id')}: {_describe_escalation(r)}")
             continue
         lines.append(
-            f"  - Incident {r.get('incident_id')}: {status or 'pending'} "
+            f"  - Incident {r.get('incident_id')}: {status} "
             f"(template={r.get('template_name') or 'n/a'}, job_status={r.get('job_status') or 'n/a'}, "
             f"timed_out={r.get('timed_out', False)})\n"
             f"    Output: {r.get('output_summary') or 'n/a'}"

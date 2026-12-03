@@ -14,6 +14,7 @@ const REMEDIATION_DISPLAY = {
   completed: { icon: "✅", label: "Completed" },
   failed: { icon: "❌", label: "Failed" },
   escalated: { icon: "↗", label: "Escalated" },
+  pending: { icon: "⏳", label: "Pending" },
 };
 
 /**
