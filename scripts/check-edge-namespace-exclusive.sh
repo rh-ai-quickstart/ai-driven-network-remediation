@@ -8,7 +8,9 @@ set -euo pipefail
 EDGE_NAMESPACE="${1:?Usage: $0 <edge-namespace> <hub-namespace>}"
 HUB_NAMESPACE="${2:?Usage: $0 <edge-namespace> <hub-namespace>}"
 
-if [[ -n "${SKIP_OC_CHECK:-}" ]]; then
+# CI sets SKIP_OC_CHECK for offline template tests. Still enforce when a fake
+# cluster is driving oc (FAKE_CLUSTER), otherwise those tests would be no-ops.
+if [[ -n "${SKIP_OC_CHECK:-}" && -z "${FAKE_CLUSTER:-}" ]]; then
   exit 0
 fi
 

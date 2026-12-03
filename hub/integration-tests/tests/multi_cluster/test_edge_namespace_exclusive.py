@@ -40,6 +40,15 @@ def run_check(tmp_path, state, edge_namespace, hub_namespace, **env):
     fake = bin_dir / "oc"
     fake.write_text(f"#!{sys.executable}\n{FAKE_OC}")
     fake.chmod(0o755)
+    # pr-unit-tests sets SKIP_OC_CHECK=1 for the multi-cluster job; clear it so
+    # the exclusive-edge gate still runs against the fake oc.
+    child_env = {
+        **os.environ,
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "FAKE_CLUSTER": str(state_file),
+        **env,
+    }
+    child_env.pop("SKIP_OC_CHECK", None)
     return subprocess.run(
         [
             "make",
@@ -50,12 +59,7 @@ def run_check(tmp_path, state, edge_namespace, hub_namespace, **env):
             "CLUSTER_COUNT=1",
         ],
         cwd=REPO_ROOT,
-        env={
-            **os.environ,
-            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-            "FAKE_CLUSTER": str(state_file),
-            **env,
-        },
+        env=child_env,
         capture_output=True,
         text=True,
         check=False,
