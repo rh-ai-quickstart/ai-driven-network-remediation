@@ -127,6 +127,21 @@ def test_handle_enriched_message_failed_graph():
     assert buffer[0]["timestamp"] == "2026-09-22T10:00:00Z"
 
 
+def test_handle_enriched_message_buffers_servicenow_error():
+    graph = _make_graph(success=False)
+    graph.ainvoke.return_value.update(
+        escalation_reason="remediation_failed",
+        servicenow_ticket=None,
+        servicenow_error="ServiceNow unavailable",
+    )
+    buffer: deque = deque(maxlen=10)
+
+    _handle_enriched_message(json.dumps(_VALID_MESSAGE).encode(), graph, buffer)
+
+    assert buffer[0]["servicenow_error"] == "ServiceNow unavailable"
+    assert buffer[0]["failure_reason"] == "AAP job failed"
+
+
 def test_handle_enriched_message_malformed_json():
     graph = _make_graph()
     buffer: deque = deque(maxlen=10)

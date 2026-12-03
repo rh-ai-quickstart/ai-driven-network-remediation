@@ -25,6 +25,9 @@ function RemediationBadge({ status }) {
   if (status === "escalated") {
     return <span className="remediation-badge escalated">↗ Escalated</span>;
   }
+  if (status === "pending") {
+    return <span className="remediation-badge pending">⏳ Remediation pending</span>;
+  }
   return null;
 }
 
@@ -115,7 +118,11 @@ export function AnomalyTable({ anomalies, baseUrl, onCleared }) {
                   )}
                   {a.remediation_servicenow_ticket
                     ? <>ServiceNow ticket: {a.remediation_servicenow_ticket}</>
-                    : "ServiceNow ticket unavailable"}
+                    : (
+                      <span className="demo-error" role="status">
+                        ServiceNow ticket unavailable{a.remediation_servicenow_error && `: ${a.remediation_servicenow_error}`}
+                      </span>
+                    )}
                 </p>
               )}
               {(a.remediation_status === "failed" || a.remediation_escalation_reason === "remediation_failed") &&

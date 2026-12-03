@@ -317,9 +317,10 @@ processed **exactly once** even across replicas.
 The [results schema](../contracts/ran-remediation-results.schema.json) defines
 the full audit record. An unsuccessful job that escalates records
 `remediation_action: "escalate"` and `escalation_reason: "remediation_failed"`.
-`success` still reports whether the AAP job succeeded. If ticket creation fails
-after an AAP job fails, `servicenow_error` records the ticket error alongside
-the original AAP failure details.
+`success` still reports whether the AAP job succeeded. If ticket creation fails,
+`servicenow_error` records the ticket error for any escalation. The
+`failure_stage` and `failure_reason` fields carry AAP failure details.
+For escalations, `timestamp` records when the ticket attempt finished.
 
 ```json
 {

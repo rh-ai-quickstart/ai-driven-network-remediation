@@ -70,6 +70,7 @@ def _handle_enriched_message(
         "failure_reason": result.get("failure_reason", ""),
         "escalation_reason": result.get("escalation_reason"),
         "servicenow_ticket": result.get("servicenow_ticket"),
+        "servicenow_error": result.get("servicenow_error") or None,
         "timestamp": result.get("timestamp", ""),
     }
     logger.info(

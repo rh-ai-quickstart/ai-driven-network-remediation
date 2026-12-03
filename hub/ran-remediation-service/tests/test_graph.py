@@ -241,13 +241,14 @@ async def test_graph_escalates_to_servicenow_without_launching_aap(anomaly, reas
 @pytest.mark.asyncio
 @pytest.mark.parametrize("slack_unavailable", [False, True], ids=["slack-available", "slack-unavailable"])
 @pytest.mark.parametrize(
-    "tool_result",
+    ("tool_result", "expected_error"),
     [
-        {"return_value": {"success": False, "error": "ServiceNow unavailable"}},
-        {"side_effect": RuntimeError("ServiceNow unavailable")},
+        ({"return_value": {"success": False, "error": "ServiceNow unavailable"}}, "ServiceNow unavailable"),
+        ({"side_effect": RuntimeError("ServiceNow unavailable")}, "ServiceNow unavailable"),
+        ({"return_value": {"success": True}}, "ServiceNow tool did not return a ticket number"),
     ],
 )
-async def test_graph_audits_a_servicenow_failure_and_continues_to_notify(tool_result, slack_unavailable):
+async def test_graph_audits_a_servicenow_failure_and_continues_to_notify(tool_result, expected_error, slack_unavailable):
     with (
         patch("ran_remediation_service.nodes.remediate.launch_job", new_callable=AsyncMock) as launch,
         patch("ran_remediation_service.nodes.escalate._invoke_tool", new_callable=AsyncMock, **tool_result),
@@ -273,9 +274,32 @@ async def test_graph_audits_a_servicenow_failure_and_continues_to_notify(tool_re
     assert record["remediation_action"] == "escalate"
     assert record["escalation_reason"] == "manual_category"
     assert record["servicenow_ticket"] is None
-    assert record["failure_stage"] == "servicenow_escalation"
-    assert record["failure_reason"] == "ServiceNow unavailable"
+    assert record["servicenow_error"] == expected_error
+    assert record["failure_stage"] == ""
+    assert record["failure_reason"] == ""
     assert record["success"] is False
+
+
+@pytest.mark.parametrize(
+    "tool_result",
+    [
+        {"success": True, "ticket_number": "INC0010001"},
+        {"success": False, "error": "ServiceNow unavailable"},
+    ],
+    ids=["ticket-created", "ticket-unavailable"],
+)
+async def test_graph_audits_when_escalation_finishes(tool_result):
+    enrichment_time = "2026-11-19T10:00:00Z"
+    escalation_time = "2026-11-19T10:04:30Z"
+    with (
+        patch("ran_remediation_service.nodes.escalate.now_iso", return_value=escalation_time),
+        patch("ran_remediation_service.nodes.escalate._invoke_tool", new_callable=AsyncMock, return_value=tool_result),
+        patch("ran_remediation_service.nodes.audit.publish_remediation_record", return_value=0) as publish,
+        patch("ran_remediation_service.nodes.notify.SLACK_ENABLED", False),
+    ):
+        await build_graph().ainvoke({**_ANTENNA_SAMPLE, "timestamp": enrichment_time})
+
+    assert publish.call_args.args[0]["timestamp"] == escalation_time
 
 
 @pytest.mark.asyncio
@@ -312,7 +336,9 @@ async def test_graph_escalates_unsuccessful_aap_job_with_failure_details(
         {"success": True, "ticket_number": "INC0010001"}
         if ticket_created else {"success": False, "error": "ServiceNow unavailable"}
     )
+    escalation_time = "2026-11-19T10:04:30Z"
     with (
+        patch("ran_remediation_service.nodes.escalate.now_iso", return_value=escalation_time),
         patch("ran_remediation_service.nodes.remediate.launch_job", return_value=42),
         patch("ran_remediation_service.nodes.remediate.get_job_status", **status_response),
         patch("ran_remediation_service.nodes.remediate.get_job_output", return_value="PLAY RECAP"),
@@ -364,6 +390,7 @@ async def test_graph_escalates_unsuccessful_aap_job_with_failure_details(
     assert record["timed_out"] is (job_status == "timed_out")
     assert record["failure_stage"] == stage
     assert record["failure_reason"] == reason
+    assert record["timestamp"] == escalation_time
     contract = Path(__file__).parents[3] / "contracts" / "ran-remediation-results.schema.json"
     jsonschema.Draft202012Validator(json.loads(contract.read_text())).validate(record)
 

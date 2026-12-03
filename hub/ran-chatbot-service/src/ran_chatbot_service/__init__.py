@@ -56,7 +56,7 @@ from .config import (
 )
 from .demo import DEFAULT_SCENARIO, build_demo_sample, publish_demo_metrics
 from .kafka import AnomaliesConsumer, RemediationConsumer
-from .models import EnrichedAnomaly, IncidentStatus, ModelSource, get_remediation_status
+from .models import EnrichedAnomaly, IncidentStatus, ModelSource, get_remediation_status, get_servicenow_error
 
 logger = logging.getLogger(__name__)
 
@@ -215,7 +215,7 @@ async def anomalies(request: Request) -> dict:
             del data["timestamp"]
         data["incident_status"] = status.model_dump() if status else None
         r = remediation_index.get(a.incident_id)
-        data["remediation_status"] = (get_remediation_status(r) or "failed") if r else None
+        data["remediation_status"] = get_remediation_status(r) if r is not None else None
         data["remediation_job_id"] = r.get("job_id") if r else None
         data["remediation_template_name"] = r.get("template_name") if r else None
         data["remediation_job_status"] = r.get("job_status") if r else None
@@ -225,6 +225,7 @@ async def anomalies(request: Request) -> dict:
         data["remediation_failure_reason"] = r.get("failure_reason") if r else None
         data["remediation_escalation_reason"] = r.get("escalation_reason") if r else None
         data["remediation_servicenow_ticket"] = r.get("servicenow_ticket") if r else None
+        data["remediation_servicenow_error"] = get_servicenow_error(r) if r else None
         result.append(data)
 
     failures = []
@@ -253,6 +254,7 @@ async def anomalies(request: Request) -> dict:
             "remediation_failure_reason": None,
             "remediation_escalation_reason": None,
             "remediation_servicenow_ticket": None,
+            "remediation_servicenow_error": None,
         })
     result = failures + result
     result.sort(

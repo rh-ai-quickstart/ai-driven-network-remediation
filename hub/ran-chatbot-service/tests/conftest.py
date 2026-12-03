@@ -93,6 +93,7 @@ def sample_escalation(request, sample_remediation) -> dict:
         "job_id": "",
         "job_status": "",
         "output_summary": "",
-        "failure_stage": "" if request.param else "servicenow_escalation",
-        "failure_reason": "" if request.param else "ServiceNow unavailable",
+        "failure_stage": "",
+        "failure_reason": "",
+        **({} if request.param else {"servicenow_error": "ServiceNow unavailable"}),
     }
