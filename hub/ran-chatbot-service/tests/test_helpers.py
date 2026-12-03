@@ -39,7 +39,7 @@ class TestBuildChatContext:
         prompt = build_chat_context("Explain", [anomaly], [], [])
         assert "Co-Channel Interference (Severe) (RCA confidence 0.93)" in prompt
         assert "ML-derived operational category" not in prompt
-        reply = format_chat_reply("Explain", "Diagnosis", [anomaly])
+        reply = format_chat_reply("Explain", "Diagnosis", anomaly, anomaly_count=1)
         assert "Mantis RCA Prediction:\n- Co-Channel Interference (Severe) (RCA confidence 0.93)" in reply
         assert "ML-Derived Operational Category" not in reply
 
@@ -79,8 +79,8 @@ class TestBuildChatContext:
 
     def test_includes_remediation_details(self, sample_remediations):
         prompt = build_chat_context("Was the fix successful?", [], sample_remediations, [])
-        assert "test-001" in prompt
-        assert "successful" in prompt
+        assert "test-001: completed" in prompt
+        assert "job_status=successful" in prompt
         assert "ran-antenna-tilt-adjust" in prompt
         assert "PLAY RECAP: ok=3 changed=2" in prompt
 
@@ -89,10 +89,23 @@ class TestBuildChatContext:
         assert "No recent remediation results." in prompt
 
     def test_remediation_failed_status_is_labeled_failed(self, sample_remediation):
-        failed = {**sample_remediation, "success": False, "job_status": "failed"}
+        failed = {
+            **sample_remediation,
+            "remediation_action": "launch_template",
+            "escalation_reason": None,
+            "success": False,
+            "job_status": "failed",
+        }
         prompt = build_chat_context("Did it fail?", [], [failed], [])
         assert "test-001: failed" in prompt
         assert "job_status=failed" in prompt
+
+    def test_escalation_is_described_as_a_human_handoff(self, sample_escalation):
+        prompt = build_chat_context("Was it fixed?", [], [sample_escalation], [])
+        assert "test-001: escalated for human follow-up" in prompt
+        assert "manual category" in prompt
+        assert (sample_escalation["servicenow_ticket"] or "ServiceNow ticket unavailable") in prompt
+        assert "test-001: failed" not in prompt
 
     def test_uses_the_five_most_recent_remediations(self, sample_remediation):
         remediations = [{**sample_remediation, "incident_id": f"inc-{i}"} for i in range(7)]
@@ -190,7 +203,9 @@ class TestFormatChatReply:
                 "ml_confidence": 0.8,
             }
         )
-        reply = format_chat_reply("Explain older-123", "analysis", [older, newer])
+        anomalies = [older, newer]
+        request = "Explain older-123"
+        reply = format_chat_reply(request, "analysis", select_anomaly(request, anomalies), anomaly_count=len(anomalies))
         assert "Incident older-123" in reply
         assert "Mantis RCA Prediction:\n- Antenna Failure (RCA confidence 0.93)" in reply
         assert "Resource Allocation Bugs" not in reply
@@ -198,7 +213,7 @@ class TestFormatChatReply:
     def test_missing_prediction_is_distinct_from_explanation(self, sample_anomaly):
         anomaly = sample_anomaly
         prompt = build_chat_context("Explain", [anomaly], [], [])
-        reply = format_chat_reply("Explain", "Diagnosis", [anomaly])
+        reply = format_chat_reply("Explain", "Diagnosis", anomaly, anomaly_count=1)
         assert "Mantis RCA classification: unavailable" in prompt
         assert "Mantis RCA Prediction:\n- unavailable" in reply
         assert "ML-derived operational category" not in prompt
@@ -209,12 +224,12 @@ class TestFormatChatReply:
         from ran_chatbot_service.models import EnrichedAnomaly
 
         anomaly = EnrichedAnomaly.model_validate(sample_anomaly_dict)
-        reply = format_chat_reply("Explain", "Diagnosis", [anomaly])
+        reply = format_chat_reply("Explain", "Diagnosis", anomaly, anomaly_count=1)
         assert "Mantis RCA Prediction:\n- unavailable" in reply
         assert "incident" in reply.lower()
 
-    def test_with_anomalies_and_live_reply(self, sample_anomalies):
-        reply = format_chat_reply("What's wrong?", "Signal degradation in zone A.", sample_anomalies)
+    def test_with_anomalies_and_live_reply(self, sample_anomaly):
+        reply = format_chat_reply("What's wrong?", "Signal degradation in zone A.", sample_anomaly, anomaly_count=1)
         assert reply.startswith("[Antenna Failure] ")
         assert "Anomalies detected: 1" in reply
         assert "Incident test-001" in reply
@@ -223,17 +238,17 @@ class TestFormatChatReply:
         assert "Signal degradation" in reply
 
     def test_with_no_anomalies(self):
-        reply = format_chat_reply("Any issues?", "All clear.", [])
+        reply = format_chat_reply("Any issues?", "All clear.", None, anomaly_count=0)
         assert "Anomalies detected: 0" in reply
         assert "No RAN anomalies currently detected." in reply
 
     def test_empty_model_reply_produces_empty_model_output(self):
-        reply = format_chat_reply("Status?", "", [])
+        reply = format_chat_reply("Status?", "", None, anomaly_count=0)
         assert "Additional LLM Explanation:\n- " in reply
 
     def test_blank_root_cause_and_fix_render_as_unavailable(self, sample_anomaly):
         anomaly = sample_anomaly.model_copy(update={"root_cause": "", "recommended_fix": ""})
-        reply = format_chat_reply("What's wrong?", "insight", [anomaly])
+        reply = format_chat_reply("What's wrong?", "insight", anomaly, anomaly_count=1)
         assert "LLM Explanation:\n- unavailable" in reply
         assert "Recommended Fix:\n- unavailable" in reply
         assert "Additional LLM Explanation:\n- unavailable" in reply
@@ -242,12 +257,14 @@ class TestFormatChatReply:
     def test_latest_anomaly_is_the_last_element_not_the_first(self, sample_anomaly):
         oldest = sample_anomaly.model_copy(update={"incident_id": "inc-old"})
         newest = sample_anomaly.model_copy(update={"incident_id": "inc-new"})
-        reply = format_chat_reply("What's wrong?", "insight", [oldest, newest])
+        anomalies = [oldest, newest]
+        request = "What's wrong?"
+        reply = format_chat_reply(request, "insight", select_anomaly(request, anomalies), anomaly_count=len(anomalies))
         assert "Incident inc-new" in reply
 
     def test_category_tag_uses_predicted_label(self, sample_anomaly):
         anomaly = sample_anomaly.model_copy(update={"root_cause_category": "Resource Allocation Bugs"})
 
-        reply = format_chat_reply("What's wrong?", "insight", [anomaly])
+        reply = format_chat_reply("What's wrong?", "insight", anomaly, anomaly_count=1)
 
         assert reply.startswith("[Resource Allocation Bugs] ")

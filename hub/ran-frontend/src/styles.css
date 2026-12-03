@@ -200,6 +200,12 @@ body {
   border: 1px solid rgba(245, 101, 101, 0.4);
 }
 
+.remediation-badge.escalated {
+  color: #bee3f8;
+  background: rgba(66, 153, 225, 0.18);
+  border: 1px solid rgba(66, 153, 225, 0.4);
+}
+
 .anomaly-detail {
   margin: 8px 0;
   font-size: 0.92rem;
