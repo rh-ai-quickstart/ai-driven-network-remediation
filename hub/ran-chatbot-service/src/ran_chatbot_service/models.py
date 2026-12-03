@@ -3,8 +3,19 @@
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel
+
+
+def get_remediation_status(record: dict) -> Literal["completed", "failed", "escalated"] | None:
+    """Interpret a remediation audit record, including legacy records without an action."""
+    if record.get("remediation_action") == "escalate" or record.get("escalation_reason"):
+        return "escalated"
+    success = record.get("success")
+    if success is None:
+        return None
+    return "completed" if success else "failed"
 
 
 class EnrichedAnomaly(BaseModel):

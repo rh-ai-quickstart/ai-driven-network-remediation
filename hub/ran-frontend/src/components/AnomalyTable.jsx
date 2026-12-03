@@ -22,6 +22,9 @@ function RemediationBadge({ status }) {
   if (status === "failed") {
     return <span className="remediation-badge failed">❌ Remediation failed</span>;
   }
+  if (status === "escalated") {
+    return <span className="remediation-badge escalated">↗ Escalated</span>;
+  }
   return null;
 }
 
@@ -104,6 +107,16 @@ export function AnomalyTable({ anomalies, baseUrl, onCleared }) {
               </p>
               {a.remediation_output_summary && (
                 <p className="anomaly-detail">Job result: {a.remediation_output_summary}</p>
+              )}
+              {a.remediation_status === "escalated" && (
+                <p className="anomaly-detail">
+                  {a.remediation_escalation_reason && (
+                    <>Escalation reason: {a.remediation_escalation_reason.replaceAll("_", " ")} · </>
+                  )}
+                  {a.remediation_servicenow_ticket
+                    ? <>ServiceNow ticket: {a.remediation_servicenow_ticket}</>
+                    : "ServiceNow ticket unavailable"}
+                </p>
               )}
               {a.remediation_status === "failed" && a.remediation_failure_stage && (
                 <p className="demo-error" role="status">

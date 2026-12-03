@@ -89,3 +89,20 @@ test("AAP failure shows attempted template, job, stage, reason, and time", () =>
   assert.match(html, /aap_job: Simulated AAP job failure/);
   assert.match(html, /Remediation failed/);
 });
+
+for (const ticket of ["INC0012345", null]) {
+  test(`escalated incident shows the handoff ${ticket ? "with" : "without"} a ticket`, () => {
+    const html = renderIncidentCard({
+      incident_id: "manual-001", zone: "A", application: "Twitch", ad_confidence: 0.94,
+      remediation_status: "escalated",
+      remediation_escalation_reason: "manual_category",
+      remediation_servicenow_ticket: ticket,
+      remediation_failure_stage: ticket ? "" : "servicenow_escalation",
+    });
+
+    assert.match(html, /class="remediation-badge escalated"[^>]*>[^<]*Escalated/);
+    assert.match(html, /Escalation reason: manual category/);
+    assert.match(html, ticket ? /ServiceNow ticket: INC0012345/ : /ServiceNow ticket unavailable/);
+    assert.doesNotMatch(html, /Remediation failed|demo-error/);
+  });
+}
