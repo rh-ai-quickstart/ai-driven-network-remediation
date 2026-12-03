@@ -2,6 +2,8 @@
 {{- $slackSecret := dig "slack" "existingSecret" "" .Values.ranRemediationService -}}
 {{- $sharedSlackToken := dig "slack" "botToken" "" (.Values.global | default dict) -}}
 {{- $usesSharedSlackToken := and $sharedSlackToken (not $slackSecret) -}}
+{{- $sharedServiceNowUrl := dig "servicenow" "url" "" (.Values.global | default dict) -}}
+{{- $serviceNowUrl := coalesce .Values.ranRemediationService.env.servicenowInstanceUrl $sharedServiceNowUrl | default "" | trim | trimSuffix "/" -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -30,8 +32,14 @@ spec:
           image: "{{ .Values.image.registry }}/{{ .Values.image.ranRemediationService }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           env:
+            - name: LLAMASTACK_HOST
+              value: {{ .Values.ranRemediationService.env.llamastackHost | quote }}
+            - name: LLAMASTACK_PORT
+              value: {{ .Values.ranRemediationService.env.llamastackPort | quote }}
             - name: AAP_URL
               value: {{ .Values.ranRemediationService.env.aapUrl | quote }}
+            - name: RCA_CONFIDENCE_THRESHOLD
+              value: {{ .Values.ranRemediationService.env.rcaConfidenceThreshold | quote }}
             - name: KAFKA_BOOTSTRAP
               value: {{ .Values.ranRemediationService.env.kafkaBootstrap | quote }}
             - name: KAFKA_ENRICHED_TOPIC
@@ -51,6 +59,10 @@ spec:
               value: {{ $slackEnabled | quote }}
             - name: SLACK_CHANNEL
               value: {{ .Values.ranRemediationService.env.slackChannel | quote }}
+            - name: SERVICENOW_INSTANCE_URL
+              value: {{ $serviceNowUrl | quote }}
+            - name: SERVICENOW_ASSIGNMENT_GROUP
+              value: {{ .Values.ranRemediationService.env.servicenowAssignmentGroup | quote }}
             - name: POLL_INTERVAL_SECONDS
               value: {{ .Values.ranRemediationService.env.pollIntervalSeconds | quote }}
             - name: JOB_TIMEOUT_SECONDS

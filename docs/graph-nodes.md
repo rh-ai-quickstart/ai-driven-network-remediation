@@ -1,6 +1,6 @@
 # Graph Nodes
 
-The agent service processes incidents through a LangGraph state machine. Each node reads from and writes to `IncidentState`.
+The Network agent service processes incidents through a LangGraph state machine. Each Network node reads from and writes to `IncidentState`.
 
 <p align="center">
   <img src="./images/graph.png" alt="Graph" />
@@ -172,3 +172,26 @@ Publishes the full incident record to Kafka for compliance and post-incident rev
 
 - `audit.py` - payload builder, Kafka publisher, node factory
 - `contracts/incident-audit.schema.json` - JSON Schema for audit records
+
+## RAN remediation graph
+
+The Telco `ran-remediation-service` runs a separate LangGraph state machine
+using `RemediationState`. The [graph definition](../hub/ran-remediation-service/src/ran_remediation_service/graph.py)
+has two conditional edges:
+
+| From | Routes to `escalate` when | Otherwise |
+| --- | --- | --- |
+| `decide` | RCA confidence is below the threshold, or the category is manual or unrecognized. | Runs the allowlisted template in `remediate`. |
+| `remediate` | A launched job fails, its status cannot be retrieved, or polling times out. | Goes to `notify` after success or a launch failure that produced no job ID. |
+
+### RAN escalate
+
+The [`escalate` node](../hub/ran-remediation-service/src/ran_remediation_service/nodes/escalate.py)
+invokes `create_incident` through Llama Stack and the shared ServiceNow MCP
+toolgroup. The incident includes the escalation reason, RCA context, and AAP job
+details when available. It goes to the configured assignment group with priority
+2 for manual categories and priority 3 for the other reasons.
+
+The node records the ticket number on success or the error on failure. Both
+outcomes continue to `notify` and then `audit`, which publishes the result to
+`ran-remediation-results`. See the [RAN escalation policy](telco-oran-remediation.md#escalation-triggers).

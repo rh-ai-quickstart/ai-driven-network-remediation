@@ -101,6 +101,23 @@ class TestCreateIncident:
 
 
 class TestGetIncident:
+    def test_navigation_link_opens_only_the_authenticated_ticket(self, client):
+        ticket = client.post(
+            "/api/now/table/incident", json={"short_description": "RAN handoff"}, headers=AUTH_HEADER,
+        ).json()["result"]
+        params = {"uri": f"incident.do?sysparm_query=number={ticket['number']}"}
+
+        unauthenticated = client.get("/nav_to.do", params=params)
+        assert unauthenticated.status_code == 401
+        assert unauthenticated.headers["WWW-Authenticate"] == "Basic"
+        response = client.get("/nav_to.do", params=params, headers=AUTH_HEADER)
+        assert response.status_code == 200
+        assert response.json()["result"] == ticket
+        unknown = client.get(
+            "/nav_to.do", params={"uri": "incident.do?sysparm_query=number=INC9999999"}, headers=AUTH_HEADER,
+        )
+        assert unknown.status_code == 404
+
     def test_query_by_number(self, client):
         created = client.post(
             "/api/now/table/incident",

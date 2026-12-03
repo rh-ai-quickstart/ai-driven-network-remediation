@@ -41,7 +41,7 @@
     "root_cause_category": {
       "type": "string",
       "enum": ["Antenna Failure", "Co-Channel Interference (Mild)", "Co-Channel Interference (Severe)", "Faulty RF Filters (Temporal)", "Doppler Shift (Severe)", "Faulty Handover Algorithm (Too Frequent)", "Buffer Overflow (Gradual Buildup)", "Resource Allocation Bugs", "High Network Congestion (Gradual Buildup)", "High Network Congestion (Sudden Spike)"],
-      "description": "Mantis RCA prediction, used directly to select its remediation playbook."
+      "description": "Mantis RCA prediction, used to select a remediation playbook or escalate the anomaly."
     },
     "root_cause": {
       "type": "string",

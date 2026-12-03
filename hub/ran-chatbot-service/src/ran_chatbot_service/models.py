@@ -3,8 +3,26 @@
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel
+
+
+def get_remediation_status(record: dict) -> Literal["completed", "failed", "escalated", "pending"]:
+    """Interpret a remediation audit record, including legacy records without an action."""
+    if record.get("remediation_action") == "escalate" or record.get("escalation_reason"):
+        return "escalated"
+    success = record.get("success")
+    if success is None:
+        return "pending"
+    return "completed" if success else "failed"
+
+
+def get_servicenow_error(record: dict) -> str | None:
+    error = record.get("servicenow_error")
+    if not error and record.get("failure_stage") == "servicenow_escalation":
+        error = record.get("failure_reason")  # Older escalation records kept the error here.
+    return error if isinstance(error, str) and error else None
 
 
 class EnrichedAnomaly(BaseModel):

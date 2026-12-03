@@ -47,14 +47,14 @@ passing both 0.90 gates. The notebook-style test-split normalization comparison
 gave 92.19% accuracy and 0.9086 macro F1. These are scores for the new
 checkpoint, not the unavailable historical weights. The 58 Jamming examples
 were reported separately as unsupported inputs, with no accuracy claim. Their
-highest ten-class confidence was **0.8364**; several therefore exceed the
-initial 0.6 guidance threshold. The classifier has no Jamming or unknown
-class, and confidence alone does not detect unsupported inputs. Only forward
-windows from the supported ten-class population to this classifier. If an
-upstream source can identify Jamming, exclude those windows before
-classification. The current binary anomaly detector does not distinguish
-Jamming, so that integration retains this risk. Raising the threshold alone is
-not a reliable out-of-domain gate. Full
+highest ten-class confidence was **0.8364** (about 0.84), above the Telco
+workflow's **0.80** default for automated remediation. Unsupported inputs
+can pass this threshold because the classifier assigns every input one of its
+ten supported labels. Out-of-domain detection requires a separate signal.
+Only forward windows from the supported ten-class
+population to this classifier. If an upstream source can identify Jamming,
+exclude those windows before classification. The current binary anomaly
+detector does not distinguish Jamming, so that integration retains this risk. Full
 per-class precision, recall, F1, support, confusion matrix, and
 provenance are in [the validation report](../../docs/model-runs/issue-196-rca-validation.json).
 

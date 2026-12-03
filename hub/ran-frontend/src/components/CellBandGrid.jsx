@@ -10,11 +10,12 @@ function severity(confidence) {
   return confidence >= 0.9 ? "red" : "yellow";
 }
 
-function remediationIcon(status) {
-  if (status === "completed") return "✅";
-  if (status === "failed") return "❌";
-  return null;
-}
+const REMEDIATION_DISPLAY = {
+  completed: { icon: "✅", label: "Completed" },
+  failed: { icon: "❌", label: "Failed" },
+  escalated: { icon: "↗", label: "Escalated" },
+  pending: { icon: "⏳", label: "Pending" },
+};
 
 /**
  * Known TelecomTS zones and applications. The grid always shows the full
@@ -54,6 +55,7 @@ function buildGrid(anomalies) {
 
 function CellDetail({ anomaly, onClose }) {
   if (!anomaly) return null;
+  const remediation = REMEDIATION_DISPLAY[anomaly.remediation_status];
 
   return (
     <div className="cell-detail-overlay" onClick={onClose}>
@@ -81,13 +83,11 @@ function CellDetail({ anomaly, onClose }) {
             <span className="cell-detail-label">Recommended Fix</span>
             <p>{anomaly.recommended_fix || "n/a"}</p>
           </div>
-          {anomaly.remediation_status && (
+          {remediation && (
             <div>
               <span className="cell-detail-label">Remediation</span>
               <p>
-                {anomaly.remediation_status === "completed"
-                  ? "✅ Completed"
-                  : "❌ Failed"}
+                {remediation.icon} {remediation.label}
                 {anomaly.remediation_job_id && (
                   <span className="cell-detail-job">
                     {" "}
@@ -104,7 +104,8 @@ function CellDetail({ anomaly, onClose }) {
 }
 
 export function CellBandGrid({ anomalies }) {
-  const [selected, setSelected] = useState(null);
+  const [selectedIncidentId, setSelectedIncidentId] = useState(null);
+  const selected = anomalies?.find((anomaly) => anomaly.incident_id === selectedIncidentId);
   const { zones, apps, lookup } = useMemo(
     () => buildGrid(anomalies || []),
     [anomalies],
@@ -140,9 +141,7 @@ export function CellBandGrid({ anomalies }) {
                     const level = anomaly
                       ? severity(anomaly.ad_confidence)
                       : "green";
-                    const icon = anomaly
-                      ? remediationIcon(anomaly.remediation_status)
-                      : null;
+                    const remediation = REMEDIATION_DISPLAY[anomaly?.remediation_status];
                     const title = anomaly
                       ? `Incident ${anomaly.incident_id} — AD ${(anomaly.ad_confidence * 100).toFixed(0)}%`
                       : "No anomaly";
@@ -154,15 +153,17 @@ export function CellBandGrid({ anomalies }) {
                         title={title}
                         role={anomaly ? "button" : undefined}
                         tabIndex={anomaly ? 0 : undefined}
-                        onClick={() => anomaly && setSelected(anomaly)}
+                        onClick={() => anomaly && setSelectedIncidentId(anomaly.incident_id)}
                         onKeyDown={(e) =>
                           anomaly &&
                           (e.key === "Enter" || e.key === " ") &&
-                          setSelected(anomaly)
+                          setSelectedIncidentId(anomaly.incident_id)
                         }
                       >
-                        {icon && (
-                          <span className="cbg-icon">{icon}</span>
+                        {remediation && (
+                          <span className="cbg-icon" role="img" aria-label={remediation.label}>
+                            {remediation.icon}
+                          </span>
                         )}
                       </td>
                     );
@@ -183,10 +184,13 @@ export function CellBandGrid({ anomalies }) {
         <span className="cbg-legend-item">
           <span className="cbg-swatch cbg-red" /> Anomaly (≥90% confidence)
         </span>
+        <span className="cbg-legend-item">
+          <span aria-hidden="true">{REMEDIATION_DISPLAY.escalated.icon}</span> Escalated
+        </span>
       </div>
 
       {selected && (
-        <CellDetail anomaly={selected} onClose={() => setSelected(null)} />
+        <CellDetail anomaly={selected} onClose={() => setSelectedIncidentId(null)} />
       )}
     </section>
   );

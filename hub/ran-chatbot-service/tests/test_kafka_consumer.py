@@ -142,7 +142,7 @@ def test_legacy_kafka_record_preserves_identity_and_unrecorded_status():
     anomaly = buffer[0]
     assert (anomaly.incident_id, anomaly.zone, anomaly.application) == ("inc-001", "A", "Twitch")
     assert anomaly.root_cause_category == "Antenna Failure"
-    reply = format_chat_reply("Explain inc-001", "Diagnosis", list(buffer))
+    reply = format_chat_reply("Explain inc-001", "Diagnosis", anomaly, anomaly_count=len(buffer))
     assert "Mantis RCA Prediction:\n- unavailable" in reply
     assert "zone=A, app=Twitch" in reply
 

@@ -79,3 +79,21 @@ def sample_remediation() -> dict:
 @pytest.fixture()
 def sample_remediations(sample_remediation) -> list[dict]:
     return [sample_remediation]
+
+
+@pytest.fixture(params=["INC0012345", None], ids=["ticket-created", "ticket-unavailable"])
+def sample_escalation(request, sample_remediation) -> dict:
+    return {
+        **sample_remediation,
+        "remediation_action": "escalate",
+        "escalation_reason": "manual_category",
+        "servicenow_ticket": request.param,
+        "success": False,
+        "template_name": "",
+        "job_id": "",
+        "job_status": "",
+        "output_summary": "",
+        "failure_stage": "",
+        "failure_reason": "",
+        **({} if request.param else {"servicenow_error": "ServiceNow unavailable"}),
+    }

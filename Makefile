@@ -298,6 +298,7 @@ helm_servicenow_args = \
 	--set-string network.mcp-servers.mcp-servers.noc-servicenow.image.tag=$(VERSION) \
 	$(call servicenow_helm_string,global.servicenow.credentials.existingSecretName,SERVICENOW_SECRET_NAME) \
 	$(if $(filter false,$(ENABLE_SERVICENOW_MOCK)),$(helm_servicenow_real_args),$(call servicenow_helm_string,network.agentService.servicenowInstanceUrl,SERVICENOW_INSTANCE_URL)) \
+	$(if $(filter false,$(ENABLE_SERVICENOW_MOCK)),,$(call servicenow_helm_string,telco.ranRemediationService.env.servicenowInstanceUrl,SERVICENOW_INSTANCE_URL)) \
 	--set-string network.agentService.servicenowCreateResolved='$(SERVICENOW_CREATE_RESOLVED)'
 
 helm_servicenow_real_args = \
