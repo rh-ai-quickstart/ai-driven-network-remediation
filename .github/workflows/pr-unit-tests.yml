@@ -62,3 +62,18 @@ jobs:
 
       - name: Run RHDP contract tests
         run: make rhdp-contract-tests
+
+  showroom-build:
+    name: Showroom Antora build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Build Showroom guide
+        run: make showroom-build

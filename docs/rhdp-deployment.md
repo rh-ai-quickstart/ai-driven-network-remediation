@@ -47,20 +47,20 @@ Dashboard OAuth SubjectAccessReviews use `resourceName` scoped to the seat hub n
 ## Offline checks
 
 ```bash
-helm lint deploy/rhdp -f deploy/rhdp/ci/lint-values.yaml
-helm template field-content deploy/rhdp -n openshift-gitops -f deploy/rhdp/pilot.example.yaml
-python3 deploy/test-enable-ai.py
-python3 deploy/test-aap.py
-uv run --script deploy/test-playbooks.py
-uv run --script deploy/verify-rhdp.py
-# or: make rhdp-contract-tests
+make rhdp-showroom-e2e
+# equivalent to: make rhdp-contract-tests && make showroom-build
 ```
+
+`rhdp-contract-tests` also runs `deploy/test-showroom.py` so seat namespaces, `ui-config.yml` tabs, and nav/images stay aligned with Shared FSC.
 
 ## Verification
 
 ### CI
 
-`make rhdp-contract-tests` renders the Shared parent, rejects bad bases/models, and templates hub/edge/mcp/cpu/llama-stack children offline.
+- Unit Tests: `make rhdp-contract-tests` + `make showroom-build`
+- RHDP E2E Tests: `make rhdp-showroom-e2e` (contracts + Antora)
+
+These cover Shared parent/child renders, AAP/enable-ai/playbook unit tests, Showroom↔seat URL contracts, and a full Antora site build. Live OpenShift App-of-apps remains out of Kind scope.
 
 ### Live Shared order
 

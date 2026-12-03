@@ -99,6 +99,13 @@ class ProvisionTests(unittest.TestCase):
             self.seat.provision("TARGET_TOKEN_SENTINEL", "TARGET_CA_SENTINEL", "GITEA_SENTINEL",
                                 ROOT / "deploy/rhdp/files/playbooks")
 
+    def test_execution_environment_name_is_seat_scoped(self):
+        self.provision()
+        self.assertEqual(
+            [obj["name"] for obj in self.api.objects["execution_environments"]],
+            ["seat-alpha-execution"],
+        )
+
     def test_retry_reuses_the_same_fourteen_templates_and_credentials(self):
         self.provision()
         ids = {name: [obj["id"] for obj in objects] for name, objects in self.api.objects.items()}

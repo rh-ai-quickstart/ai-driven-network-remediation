@@ -103,9 +103,11 @@ class Seat:
                     "variables": json.dumps({"ansible_connection": "local"}),
                 },
             )
+        # EE names are cluster-global in AAP (not org-scoped). Seat-prefix them
+        # so Shared multi-seat orders do not collide on POST.
         environment = self.upsert(
             "execution_environments",
-            "execution",
+            f"{self.config['tenant']}-execution",
             {
                 "image": self.config["execution_environment_image"],
                 "pull": "missing",

@@ -1136,10 +1136,27 @@ rhdp-contract-tests:
 	@if command -v uv >/dev/null 2>&1; then \
 		uv run --script deploy/test-playbooks.py -q; \
 		uv run --script deploy/verify-rhdp.py; \
+		uv run --script deploy/test-showroom.py -q; \
 	else \
 		python3 deploy/test-playbooks.py -q; \
 		python3 deploy/verify-rhdp.py; \
+		python3 deploy/test-showroom.py -q; \
 	fi
+
+# Build the Showroom Antora guide (same layout RHDP orders from site.yml / content/).
+.PHONY: showroom-build
+showroom-build:
+	@command -v npm >/dev/null 2>&1 || { echo "npm is required to build the Showroom guide"; exit 1; }
+	npm exec --yes --package @antora/cli@3.1 --package @antora/site-generator@3.1 \
+		--package @sntke/antora-mermaid-extension@0.0.13 \
+		--package @andrew-jones/antora-tabs-extension \
+		-- antora --fetch site.yml
+	@test -f www/modules/index.html
+	@test -f www/modules/_images/incident-response.svg
+
+# RHDP + Showroom integration: FSC contracts, guide↔seat URL contracts, Antora build.
+.PHONY: rhdp-showroom-e2e
+rhdp-showroom-e2e: rhdp-contract-tests showroom-build
 
 # Use the same test runner for the profile-specific and combined entry points.
 TEST_NETWORK ?= $(ENABLE_NETWORK_REMEDIATION)

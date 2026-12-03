@@ -4,17 +4,25 @@ The guide is in `site.yml`, `ui-config.yml`, and `content/` at the repository ro
 
 It describes the Shared Field Sourced Content deployment in `deploy/rhdp/` (see `docs/rhdp-deployment.md`): per-seat namespaces `adnr-<guid>-<user>`, real AAP and Lightspeed, mocked ServiceNow, Network and RAN workflows, and the CPU demo.
 
-> **Status:** content matches upstream Showroom `main` (Shared seat guide). Verify the build and a live RHDP order before an event.
+> **Status:** content matches upstream Showroom `main` (Shared seat guide). PR CI runs `make rhdp-showroom-e2e` (FSC contracts + Antora build). Still verify a live RHDP order before an event.
 
 ## Build
 
-Run from the repository root before pushing:
+Run from the repository root before pushing (CI uses the same target):
 
 ```bash
-podman run --rm -v "$PWD:/antora:z" -w /antora --entrypoint antora quay.io/rhpds/antora:v1.3.0 site.yml
+make showroom-build
+```
+
+Or with the platform Antora image:
+
+```bash
+podman run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/antora:z" -w /antora --entrypoint antora quay.io/rhpds/antora:v1.3.0 site.yml
 ```
 
 `docker run` works too. Output goes to `www/`. AsciiDoc and `antora.yml` errors do not fail an order, so check the build output and the `antora-builder` container logs. A clone error or a missing `site.yml` or `content/` gives a warning in the order details.
+
+Guide↔Shared FSC URL contracts live in `deploy/test-showroom.py` (invoked from `make rhdp-contract-tests`).
 
 ## When changing the guide or deployment
 
@@ -26,6 +34,8 @@ podman run --rm -v "$PWD:/antora:z" -w /antora --entrypoint antora quay.io/rhpds
 
 ## Open questions and checks
 
-- [ ] Showroom tabs resolve for a Shared order (`GUID` / `USER` / `DOMAIN` injected).
-- [ ] Numbered learners can open their hub dashboards and read `adnr-aap-console`.
-- [ ] The guide renders in Showroom, including diagrams and images, and its steps match the environment.
+- [x] Offline: seat partial + `ui-config.yml` tabs match Shared `adnr-{guid}-{user}` naming (`make rhdp-contract-tests`).
+- [x] Offline: Antora build publishes every nav page and required images (`make showroom-build`).
+- [ ] Live: Showroom tabs resolve for a Shared order (`GUID` / `USER` / `DOMAIN` injected).
+- [ ] Live: numbered learners can open their hub dashboards and read `adnr-aap-console`.
+- [ ] Live: the guide renders in Showroom and its steps match the environment.

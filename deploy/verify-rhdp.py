@@ -6,6 +6,7 @@ from base64 import b64decode
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -298,8 +299,12 @@ def main(temp):
         assert sources[name]["repoURL"] == sources["hub"]["repoURL"]
         assert sources[name]["targetRevision"] == sources["hub"]["targetRevision"]
     # Render children from this working tree (same content the ordered revision carries).
+    # Copy hub so a local mcp-servers.tgz under network/charts cannot double-render
+    # MCP Services that the separate mcp Application already owns (gitignores *.tgz).
+    hub = temp / "hub-helm"
+    shutil.copytree(ROOT / "hub/helm", hub, ignore=shutil.ignore_patterns("*.tgz"))
     charts = {
-        "hub": ROOT / "hub/helm",
+        "hub": hub,
         "edge": ROOT / "edge/helm",
         "cpu": ROOT / "e2e-showcase/cpu-misconfiguration/chart",
         "llama-stack": CHART / "llama-stack",
