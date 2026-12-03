@@ -47,7 +47,8 @@ START → decide ──→ remediate ──→ notify → audit → END
 - **`decide`** checks RCA confidence, then maps eligible categories to AAP job
   templates and builds the `extra_vars` payload.
 - **`remediate`** launches an AAP job and polls for its result. A successful job
-  goes straight to `notify`. An unsuccessful job goes to `escalate`.
+  or a launch failure goes straight to `notify`. An unsuccessful launched job
+  goes to `escalate`.
 - **`escalate`** opens a ServiceNow ticket with the escalation reason and RCA context.
 - **`notify`** sends a Slack Block Kit message in green for success, red for
   failure, or amber for escalation. Posting requires enablement and a bot token.
@@ -77,13 +78,25 @@ category. Supported automation categories select a template. Categories that
 need manual work and unrecognized categories escalate as `manual_category`
 and `unknown_category`, respectively.
 
-The mapping itself is a single dict, `_CATEGORY_TO_TEMPLATE` in
-[`nodes/decide.py`](../hub/ran-remediation-service/src/ran_remediation_service/nodes/decide.py) —
-read it there rather than from a table here. The category enum is defined in
-[`contracts/ran-anomaly-enriched.schema.json`](../contracts/ran-anomaly-enriched.schema.json)
-and the template names must match the seeds in
-[`hub/infra/aap-mock/main.py`](../hub/infra/aap-mock/main.py); adding a category means
-touching all three.
+The automation allowlist (`_CATEGORY_TO_TEMPLATE`) and manual list
+(`_NON_AUTO_REMEDIABLE_CATEGORIES`) live in
+[`nodes/decide.py`](../hub/ran-remediation-service/src/ran_remediation_service/nodes/decide.py).
+When changing the taxonomy or template inventory, keep these three sources in sync.
+
+1. Give every category in the [enriched-anomaly contract enum](../contracts/ran-anomaly-enriched.schema.json)
+   exactly one entry across the automation allowlist and manual list. Every entry
+   in either list must come from the enum.
+2. For an automated category, map it to an existing template or add a template
+   seed with a matching name and playbook file in the [AAP mock](../hub/infra/aap-mock/main.py).
+3. For a manual category, add it to the manual list. That entry routes directly
+   to escalation and requires no AAP seed. The mock inventory also contains
+   [intentionally unreachable placeholders](#aap-template-inventory).
+
+The manual list reflects a design decision based on where the fix lies. Fixes
+outside the RAN management plane go to a human. Antenna Failure and Faulty RF
+Filters (Temporal) require physical hardware work. Resource Allocation Bugs
+require a vendor software patch. All RAN playbooks are empty placeholders.
+Revisit the category split when real playbooks can exercise the proposed fixes.
 
 ### Tune the RCA confidence threshold
 
@@ -251,11 +264,24 @@ For a real controller, use `ENABLE_AAP_MOCK=false` and `AAP_TOKEN` (or
 `AAP_SECRET_NAME`), as for Network. Both use `http://aap.aap.svc` by default.
 The shared `noc-aap-secret` is also created in Telco-only deployments.
 
-The seven `playbooks/ran-*.yml` files are empty demo placeholders. Sync them into
-an existing AAP project and create matching job templates named after the files
-(without `.yml`), using a localhost inventory and enabling Prompt on launch for
-Variables. Names must match `nodes/decide.py` exactly. A successful job verifies
-the AAP execution path; these placeholders do not change radio equipment.
+### AAP template inventory
+
+All fourteen `playbooks/ran-*.yml` files are empty demo placeholders. To
+exercise the seven allowlisted templates on a real controller, sync their
+playbooks into an existing AAP project and create matching job templates using
+a localhost inventory and Prompt on launch for Variables. Template names must
+match the allowlist values in `nodes/decide.py` exactly. A successful job
+verifies the AAP execution path.
+
+The other seven templates are intentionally unreachable from the current RAN
+graph. Their playbooks and mock seeds are retained for the deferred
+mitigate-and-escalate enhancement.
+
+| Templates | Why the graph leaves them unused |
+| --- | --- |
+| `ran-cell-recovery`, `ran-rf-filter-response`, `ran-resource-allocation-correction` | Their categories now escalate directly for manual work. |
+| `ran-generic-remediation` | Unknown categories now escalate. This template previously served as the generic fallback. |
+| `ran-antenna-tilt-adjust`, `ran-scheduler-optimize`, `ran-capacity-expand` | These templates already had no category mapping. |
 
 ---
 
