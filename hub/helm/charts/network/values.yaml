@@ -32,6 +32,9 @@ gitea:
 
 edgeRbac:
   enabled: false
+  # Optional cosmetic prefix for the ClusterRole and ClusterRoleBinding names
+  # only. Does not isolate namespaces, Secrets, Routes or Helm releases.
+  clusterResourcePrefix: ""
   edgeNamespace: "hub"
   edgeApiServer: "https://kubernetes.default.svc"
   image: "image-registry.openshift-image-registry.svc:5000/openshift/cli:latest"

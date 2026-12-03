@@ -1,0 +1,15 @@
+---
+type: showroom
+default_width: 60
+persist_url_state: true
+view_switcher:
+  enabled: true
+  default_mode: split
+tabs:
+  - name: Dashboard
+    url: 'https://hub-frontend-adnr-${GUID}-${USER}.${DOMAIN}/'
+  - name: AAP
+    url: 'https://aap-aap.${DOMAIN}/'
+  - name: OpenShift
+    url: 'https://console-openshift-console.${DOMAIN}/k8s/ns/adnr-${GUID}-${USER}/pods'
+    external: true

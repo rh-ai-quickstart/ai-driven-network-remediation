@@ -1,0 +1,63 @@
+{{- range .Values.multi_user.users }}
+{{- $hub := printf "adnr-%s-%s" $.Values.guid .username }}
+{{- $edge := printf "%s-edge" $hub }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: adnr-aap-target, namespace: {{ $hub }}}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: adnr-aap-target
+  namespace: {{ $hub }}
+  annotations: {kubernetes.io/service-account.name: adnr-aap-target}
+type: kubernetes.io/service-account-token
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: adnr-ran-state, namespace: {{ $edge }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: adnr-aap-target, namespace: {{ $edge }}}
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [edge-nginx, microservice-b]
+    verbs: [get, patch, watch]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [adnr-ran-state]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: adnr-aap-target, namespace: {{ $edge }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: adnr-aap-target}
+subjects: [{kind: ServiceAccount, name: adnr-aap-target, namespace: {{ $hub }}}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: aap-project-sync, namespace: {{ $hub }}}
+spec:
+  podSelector: {matchLabels: {app: gitea}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: aap}}
+      ports: [{protocol: TCP, port: 3000}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: cpu-exercise, namespace: {{ $edge }}}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/instance: cpu}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app.kubernetes.io/instance: cpu}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $hub }}}}
+      ports: [{protocol: TCP, port: 8080}]
+{{- end }}

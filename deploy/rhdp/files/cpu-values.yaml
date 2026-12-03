@@ -1,0 +1,4 @@
+siteId: edge-01
+showcaseImage:
+  registry: {{ .Values.images.registry }}
+  tag: {{ .Values.images.tag | quote }}

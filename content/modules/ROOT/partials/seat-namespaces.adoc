@@ -1,0 +1,6 @@
+ifdef::guid+user[]
+ifndef::app_namespace[:app_namespace: adnr-{guid}-{user}]
+ifndef::edge_namespace[:edge_namespace: adnr-{guid}-{user}-edge]
+endif::[]
+ifndef::app_namespace[:app_namespace: your assigned application project]
+ifndef::edge_namespace[:edge_namespace: your assigned edge project]

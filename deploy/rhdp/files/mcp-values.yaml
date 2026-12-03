@@ -1,0 +1,62 @@
+{{- $registry := .Values.images.registry -}}
+{{- $tag := .Values.images.tag -}}
+mcp-servers:
+  weather: {enabled: false}
+  oracle-sqlcl: {enabled: false}
+  github-mcp: {enabled: false}
+  openshift-mcp: {enabled: false}
+  slack-mcp: {enabled: false}
+  noc-lokistack: {enabled: false}
+
+  noc-openshift:
+    enabled: true
+    deploymentMode: deployment
+    serviceAccountName: adnr-network-mcp
+    image: {repository: {{ $registry }}/noc-mcp-openshift, tag: {{ $tag | quote }}}
+    port: 8000
+    transport: streamable-http
+    env:
+      MCP_TRANSPORT: streamable-http
+      MCP_PORT: "8000"
+      DEFAULT_NAMESPACE: {{ .edge }}
+      EDGE_KUBECONFIG: /kubeconfig/kubeconfig
+    volumes:
+      - name: edge-kubeconfig
+        configMap: {name: edge-kubeconfig}
+    volumeMounts:
+      - name: edge-kubeconfig
+        mountPath: /kubeconfig
+        readOnly: true
+
+  noc-kafka:
+    enabled: true
+    deploymentMode: deployment
+    image: {repository: {{ $registry }}/noc-mcp-kafka, tag: {{ $tag | quote }}}
+    port: 8000
+    transport: streamable-http
+    env:
+      MCP_TRANSPORT: streamable-http
+      MCP_PORT: "8000"
+      KAFKA_BOOTSTRAP: kafka:9092
+      KAFKA_CONSUME_TOPICS: system-alerts,noc-alerts,remediation-jobs
+      KAFKA_PRODUCE_TOPICS: remediation-jobs,agent-events,incident-audit
+
+  noc-aap:
+    serviceAccountName: mcp-noc-aap
+    enabled: true
+    deploymentMode: deployment
+    image: {repository: {{ $registry }}/noc-mcp-aap, tag: {{ $tag | quote }}}
+    port: 8000
+    transport: streamable-http
+    env:
+      MCP_TRANSPORT: streamable-http
+      MCP_PORT: "8000"
+      AAP_URL: {{ .Values.aap.url | quote }}
+      AAP_API_PREFIX: /api/controller/v2
+      AAP_VERIFY_SSL: "true"
+      GITEA_URL: http://gitea:3000
+    envSecrets:
+      AAP_TOKEN: {name: adnr-aap-access, key: AAP_TOKEN}
+    secretMounts:
+      mountPath: /secrets
+      secrets: [noc-gitea-secret]

@@ -1,0 +1,46 @@
+# Optional override for hub/edge/cpu chart sources. Empty uses the ordered
+# gitops.repoURL/revision so an FSC order of this repository deploys itself.
+quickstart:
+  repoURL: ""
+  revision: ""
+
+images:
+  registry: quay.io/rh-ai-quickstart
+  tag: "0.1.5"
+
+# The hub chart has a nested dependency that Argo's top-level Helm
+# dependency build does not fetch. Install the three Network MCPs separately.
+mcpChart:
+  repository: https://rh-ai-quickstart.github.io/ai-architecture-charts
+  version: "0.5.17"
+
+predictors:
+  detect: hf://TomerG2/mantis-ad-telecomts:9f1ff8a3f59f3f2d74ce001d7f0dbb6695676ec4
+  classify: hf://TomerG2/mantis-rca-telecomts:1ffdc117e0f0c93ba779f0b5f69323d5f1c38163
+
+# For multiple learners, provision this Secret (key: api-key) independently
+# in every hub namespace. Empty uses the FSC key for a single learner.
+existingMaaSSecret: ""
+
+# Injected by the Shared FSC catalog order.
+gitops:
+  repoURL: ""
+  revision: ""
+  path: ""
+guid: ""
+bases:
+  rhoai: false
+  aap: false
+aap:
+  url: ""
+deployer:
+  domain: ""
+user:
+  count: 0
+multi_user:
+  users: []
+litemaas:
+  enabled: false
+  apiUrl: ""
+  model: ""
+  apiKey: ""

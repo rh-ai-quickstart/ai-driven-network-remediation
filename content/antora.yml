@@ -1,0 +1,10 @@
+name: modules
+title: AI-Driven Network Remediation
+version: ~
+nav:
+  - modules/ROOT/nav.adoc
+asciidoc:
+  attributes:
+    experimental: true
+    page-pagination: ''
+    lab-duration: 90 minutes

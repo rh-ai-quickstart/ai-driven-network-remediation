@@ -1,0 +1,64 @@
+= Access and lab details
+include::partial$seat-namespaces.adoc[]
+ifdef::openshift_cluster_ingress_domain+guid+user[]
+ifndef::network_dashboard_url[:network_dashboard_url: https://hub-frontend-{app_namespace}.{openshift_cluster_ingress_domain}/]
+ifndef::ran_dashboard_url[:ran_dashboard_url: https://hub-ran-frontend-{app_namespace}.{openshift_cluster_ingress_domain}/]
+endif::[]
+ifdef::aap_controller_web_url[]
+ifndef::aap_console_url[:aap_console_url: {aap_controller_web_url}]
+endif::[]
+
+[cols="1,2",options="header"]
+|===
+|Setting |Assigned value
+|Application namespace |`{app_namespace}`
+|Edge namespace |`{edge_namespace}`
+ifdef::user[]
+|OpenShift username |`{user}`
+endif::[]
+|===
+
+Use these links to sign in before opening the apps in the Showroom right pane. If a link is missing, use the link in your assigned lab details.
+
+ifdef::openshift_console_url[]
+* link:{openshift_console_url}[OpenShift console^]
+* link:{openshift_console_url}/k8s/ns/{app_namespace}/pods[Application pods and agent logs^]
+endif::[]
+ifdef::network_dashboard_url[]
+* link:{network_dashboard_url}[Network dashboard^]
+endif::[]
+ifdef::ran_dashboard_url[]
+* link:{ran_dashboard_url}[RAN dashboard^]
+endif::[]
+ifdef::aap_console_url[]
+* link:{aap_console_url}[AAP console^]
+endif::[]
+ifdef::aap_console_url+openshift_console_url[]
+* link:{openshift_console_url}/k8s/ns/{app_namespace}/secrets/adnr-aap-console[Your AAP viewer credentials^]
+endif::[]
+
+== Exercise: Sign in to the lab apps
+
+. On your private RHDP learner page, find *Username* and *Password* under *Your Lab Environment*, alongside the *Lab Instructions* link. Use those credentials to sign in from the *OpenShift* shortcut or console link above.
+. Open the *Network dashboard* and *RAN dashboard* links above in browser tabs and complete OpenShift sign-in for each. Return to the *Dashboard* tab in Showroom. Select *Telco ORAN* in the dashboard to open RAN, and select *Network* in the RAN dashboard to return. Reload Showroom if the tab was open before you signed in.
+ifdef::aap_console_url+openshift_console_url[]
+. Follow *Your AAP viewer credentials* after signing in to OpenShift. Reveal the `username` and `password` fields in the `adnr-aap-console` Secret.
+endif::[]
+ifdef::aap_console_url[]
+. Open the *AAP console* link and sign in with those viewer credentials. Use *Automation Execution → Jobs* in the *AAP* tab to inspect runs and their output.
+endif::[]
+. Follow *Application pods and agent logs*, open a `hub-agent-service` pod, and select *Logs*. Use the incident ID or Kafka offset from the dashboard to match the workflow.
+
+=== Verify
+
+* Both dashboards load, and you can open the agent logs in your assigned project.
+ifdef::aap_console_url[]
+* Your AAP viewer can open job templates and job output.
+endif::[]
+
+=== Troubleshooting
+
+An authentication loop, forbidden response in your own project, or inaccessible route is an access/deployment issue.
+Record the URL, namespace, and error before triggering incidents.
+
+Continue to xref:03-environment.adoc[Module 1: Explore the applications and check readiness].

@@ -1,0 +1,70 @@
+{{- range .Values.multi_user.users }}
+{{- $hub := printf "adnr-%s-%s" $.Values.guid .username }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: adnr-network-mcp
+  namespace: {{ $hub }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: adnr-network-mcp
+  namespace: {{ $hub }}-edge
+rules:
+  - apiGroups: [""]
+    resources: [pods, pods/log, events]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets, daemonsets]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [edge-nginx]
+    verbs: [patch, watch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [microservice-b]
+    verbs: [patch, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: adnr-network-mcp
+  namespace: {{ $hub }}-edge
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: adnr-network-mcp
+subjects:
+  - kind: ServiceAccount
+    name: adnr-network-mcp
+    namespace: {{ $hub }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: edge-kubeconfig
+  namespace: {{ $hub }}
+data:
+  kubeconfig: |
+    apiVersion: v1
+    kind: Config
+    clusters:
+      - name: local
+        cluster:
+          server: https://kubernetes.default.svc
+          certificate-authority: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+    users:
+      - name: mcp
+        user:
+          tokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+    contexts:
+      - name: edge
+        context:
+          cluster: local
+          user: mcp
+          namespace: {{ $hub }}-edge
+    current-context: edge
+{{- end }}

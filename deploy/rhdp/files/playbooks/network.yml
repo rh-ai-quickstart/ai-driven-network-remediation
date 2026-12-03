@@ -1,0 +1,62 @@
+---
+- name: Remediate the learner's nginx deployment
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  module_defaults:
+    ansible.builtin.uri:
+      url: "{{ lookup('env', 'K8S_AUTH_HOST') }}/apis/apps/v1/namespaces/{{ edge_namespace }}/deployments/edge-nginx"
+      headers:
+        Authorization: "Bearer {{ lookup('env', 'K8S_AUTH_API_KEY') }}"
+        Content-Type: application/strategic-merge-patch+json
+      ca_path: "{{ lookup('env', 'K8S_AUTH_SSL_CA_CERT') }}"
+      validate_certs: true
+      follow_redirects: none
+      status_code: 200
+  tasks:
+    - name: Check the incident target
+      ansible.builtin.assert:
+        that:
+          - namespace == edge_namespace
+          - deployment_name == 'edge-nginx'
+          - remediation_action in ['restart-nginx', 'scale-up-workers']
+    - name: Read current capacity
+      ansible.builtin.uri: {}
+      register: before
+      no_log: true
+    - name: Restart nginx and apply the selected capacity change
+      ansible.builtin.uri:
+        method: PATCH
+        body_format: json
+        body:
+          spec: "{{ restart | combine(capacity if remediation_action == 'scale-up-workers' else {}, recursive=true) }}"
+      vars:
+        restart:
+          template:
+            metadata:
+              annotations:
+                kubectl.kubernetes.io/restartedAt: "{{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}"
+        # Build the replicas field inside the dictionary so Ansible 2.16 keeps it an integer.
+        capacity: "{{ memory_increase | combine({'replicas': [before.json.spec.replicas | int, 3] | max}) }}"
+        memory_increase:
+          template:
+            spec:
+              containers:
+                - name: nginx
+                  resources:
+                    requests: {memory: 256Mi}
+                    limits: {memory: 512Mi}
+      register: changed
+      no_log: true
+      changed_when: true
+    - name: Wait for the new replicas to serve traffic
+      ansible.builtin.uri: {}
+      register: rollout
+      until:
+        - rollout.json.status.observedGeneration | default(0) | int >= changed.json.metadata.generation | int
+        - rollout.json.status.updatedReplicas | default(0) | int == changed.json.spec.replicas | int
+        - rollout.json.status.replicas | default(0) | int == changed.json.spec.replicas | int
+        - rollout.json.status.availableReplicas | default(0) | int >= changed.json.spec.replicas | int
+      retries: 40
+      delay: 3
+      no_log: true

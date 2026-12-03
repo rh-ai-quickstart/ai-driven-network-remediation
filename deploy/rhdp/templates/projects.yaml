@@ -1,0 +1,23 @@
+{{- $qsRepo := .Values.quickstart.repoURL | default .Values.gitops.repoURL }}
+{{- range .Values.multi_user.users }}
+{{- $hub := printf "adnr-%s-%s" $.Values.guid .username }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: {{ $hub }}
+  namespace: {{ $.Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  sourceRepos:
+    - {{ required "gitops.repoURL (or quickstart.repoURL) is required" $qsRepo | quote }}
+    - {{ $.Values.mcpChart.repository | quote }}
+    - {{ required "FSC must supply gitops.repoURL" $.Values.gitops.repoURL | quote }}
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: {{ $hub }}
+    - server: https://kubernetes.default.svc
+      namespace: {{ $hub }}-edge
+  clusterResourceWhitelist: []
+{{- end }}

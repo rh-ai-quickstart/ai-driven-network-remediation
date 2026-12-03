@@ -5,6 +5,10 @@ VERSION         ?= 0.1.5
 ARCH            ?= linux/amd64
 NAMESPACE       ?= hub
 EDGE_NAMESPACE  ?= dark-noc-edge
+# Optional cosmetic prefix for a few ClusterRole(Binding) names only.
+# Not multi-tenant isolation: namespaces, Secrets, Routes and Helm releases
+# stay unprefixed. RHDP rejects Shared (multi_user) clusters.
+CLUSTER_RESOURCE_PREFIX ?=
 DEMO_WORKLOAD   ?= edge-nginx
 RELEASE         ?= hub
 PUSH_EXTRA_ARGS ?=
@@ -397,6 +401,7 @@ helm_all_args = \
 	--set global.frontendAuth.enabled=$(FRONTEND_AUTH_ENABLED) \
 	--set network.edgeRbac.enabled=$(EDGE_RBAC_ENABLED) \
 	--set-string network.edgeRbac.edgeNamespace='$(EDGE_NAMESPACE)' \
+	--set-string network.edgeRbac.clusterResourcePrefix='$(CLUSTER_RESOURCE_PREFIX)' \
 	--set-string network.chatbotService.env.demoWorkload='$(DEMO_WORKLOAD)' \
 	--set-string network.chatbotService.env.edgeSiteId='$(EDGE_SITE_ID)' \
 	$(if $(filter true,$(ENABLE_CPU_DEMO)),--set-string network.chatbotService.env.cpuDemoSiteA='$(CPU_DEMO_SITE_A)' --set-string network.chatbotService.env.cpuDemoSiteB='$(CPU_DEMO_SITE_B)',) \
@@ -845,11 +850,11 @@ edge-rbac-teardown:
 	# Cluster-scoped RBAC is deleted only if it belongs to this installation.
 	# Unprefixed name from hub/mcp-servers/mcp-openshift/deploy/setup-edge-rbac.sh
 	bash scripts/delete-owned-cluster-rbac.sh noc-openshift-mcp $(EDGE_NAMESPACE)
-	# Helm edge-rbac Job scopes ClusterRole(Binding) as noc-openshift-mcp-<ns>
-	bash scripts/delete-owned-cluster-rbac.sh noc-openshift-mcp-$(EDGE_NAMESPACE) $(EDGE_NAMESPACE)
-	# Setup Job RBAC are Helm hooks named <network.fullname>-edge-rbac-<ns>. Read the
-	# name from helm (or EDGE_RBAC_HOOK_NAMES / pre-uninstall stamp) so a custom
-	# fullnameOverride is not left behind.
+	# Helm edge-rbac Job scopes ClusterRole(Binding) as [prefix]noc-openshift-mcp-<ns>
+	bash scripts/delete-owned-cluster-rbac.sh $(CLUSTER_RESOURCE_PREFIX)noc-openshift-mcp-$(EDGE_NAMESPACE) $(EDGE_NAMESPACE)
+	# Setup Job RBAC are Helm hooks named <prefix><network.fullname>-edge-rbac-<ns>.
+	# Read the name from helm (or EDGE_RBAC_HOOK_NAMES / pre-uninstall stamp) so a
+	# custom fullnameOverride or clusterResourcePrefix is not left behind.
 	@hooks="$(EDGE_RBAC_HOOK_NAMES)"; \
 	if [ -z "$$hooks" ] && [ -f "$(EDGE_RBAC_HOOKS_FILE)" ]; then \
 		hooks=$$(tr '\n' ' ' < "$(EDGE_RBAC_HOOKS_FILE)"); \
@@ -858,7 +863,7 @@ edge-rbac-teardown:
 		hooks=$$(bash scripts/edge-rbac-hook-names.sh "$(RELEASE)" "$(NAMESPACE)" 2>/dev/null || true); \
 	fi; \
 	if [ -z "$$hooks" ]; then \
-		hooks="hub-edge-rbac-$(NAMESPACE)"; \
+		hooks="$(CLUSTER_RESOURCE_PREFIX)hub-edge-rbac-$(NAMESPACE)"; \
 	fi; \
 	for name in $$hooks; do \
 		bash scripts/delete-owned-cluster-rbac.sh "$$name" "$(NAMESPACE)"; \
@@ -1121,6 +1126,37 @@ multi-cluster-template-tests: helm-depend
 		echo "SKIP: kubectl dry-run (no API server); edge chart covered by pytest"; \
 	fi
 	cd hub/integration-tests && uv sync && uv run pytest tests/multi_cluster/ -v
+
+# Offline Shared RHDP FSC contract tests (no cluster, no AAP controller).
+.PHONY: rhdp-contract-tests
+rhdp-contract-tests:
+	helm lint deploy/rhdp -f deploy/rhdp/ci/lint-values.yaml
+	python3 deploy/test-enable-ai.py -q
+	python3 deploy/test-aap.py -q
+	@if command -v uv >/dev/null 2>&1; then \
+		uv run --script deploy/test-playbooks.py -q; \
+		uv run --script deploy/verify-rhdp.py; \
+		uv run --script deploy/test-showroom.py -q; \
+	else \
+		python3 deploy/test-playbooks.py -q; \
+		python3 deploy/verify-rhdp.py; \
+		python3 deploy/test-showroom.py -q; \
+	fi
+
+# Build the Showroom Antora guide (same layout RHDP orders from site.yml / content/).
+.PHONY: showroom-build
+showroom-build:
+	@command -v npm >/dev/null 2>&1 || { echo "npm is required to build the Showroom guide"; exit 1; }
+	npm exec --yes --package @antora/cli@3.1 --package @antora/site-generator@3.1 \
+		--package @sntke/antora-mermaid-extension@0.0.13 \
+		--package @andrew-jones/antora-tabs-extension \
+		-- antora --fetch site.yml
+	@test -f www/modules/index.html
+	@test -f www/modules/_images/incident-response.svg
+
+# RHDP + Showroom integration: FSC contracts, guide↔seat URL contracts, Antora build.
+.PHONY: rhdp-showroom-e2e
+rhdp-showroom-e2e: rhdp-contract-tests showroom-build
 
 # Use the same test runner for the profile-specific and combined entry points.
 TEST_NETWORK ?= $(ENABLE_NETWORK_REMEDIATION)

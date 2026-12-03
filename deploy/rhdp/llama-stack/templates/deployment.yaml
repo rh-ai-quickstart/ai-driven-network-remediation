@@ -1,0 +1,81 @@
+{{- $maasKey := dict "name" "ADNR_MAAS_API_KEY" "valueFrom" (dict "secretKeyRef" (dict "name" (required "modelSecret is required" .Values.modelSecret) "key" "api-key")) -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: llamastack-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: llamastack
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  strategy:
+    type: Recreate
+  progressDeadlineSeconds: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: llamastack
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+        - name: wait-for-models
+          image: ogxai/distribution-starter:0.6.1
+          env:
+            - {{- $maasKey | toYaml | nindent 14 }}
+            - name: MAAS_URL
+              value: {{ required "modelURL is required" .Values.modelURL | quote }}
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -eu
+              until curl --fail --silent --show-error --output /dev/null \
+                --connect-timeout 5 --max-time 10 \
+                --header "Authorization: Bearer $ADNR_MAAS_API_KEY" "${MAAS_URL%/}/models"; do
+                sleep 5
+              done
+      containers:
+        - name: llama-stack
+          image: ogxai/distribution-starter:0.6.1
+          env:
+            - {{- $maasKey | toYaml | nindent 14 }}
+            - name: RUN_CONFIG_PATH
+              value: /app-config/config.yaml
+            {{- range $name, $key := dict "USER" "user" "PASSWORD" "password" "HOST" "host" "PORT" "port" "DBNAME" "dbname" }}
+            - name: POSTGRES_{{ $name }}
+              valueFrom:
+                secretKeyRef:
+                  name: pgvector
+                  key: {{ $key }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8321
+          readinessProbe:
+            httpGet: {path: /v1/health, port: http}
+            initialDelaySeconds: 15
+            periodSeconds: 15
+            timeoutSeconds: 10
+          livenessProbe:
+            httpGet: {path: /v1/health, port: http}
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 10
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {memory: 2Gi}
+          volumeMounts:
+            - {name: run-config, mountPath: /app-config, readOnly: true}
+            - {name: data, mountPath: /.llama}
+            - {name: cache, mountPath: /.cache}
+      volumes:
+        - name: run-config
+          configMap:
+            name: run-config
+        - name: data
+          persistentVolumeClaim:
+            claimName: llama-stack-data
+        - name: cache
+          emptyDir: {}

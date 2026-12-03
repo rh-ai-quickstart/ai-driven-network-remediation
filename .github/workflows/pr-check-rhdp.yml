@@ -1,0 +1,37 @@
+name: RHDP E2E Tests
+
+# Shared FSC is App-of-apps on OpenShift (Argo + AAP + OpenShift AI). Kind cannot
+# stand in for that path. This workflow covers the offline RHDP contracts plus the
+# Showroom Antora build and guide↔seat integration checks that RHDP orders use.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rhdp-showroom-e2e:
+    name: RHDP Showroom e2e
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.16.4
+
+      - name: Run RHDP + Showroom e2e
+        run: make rhdp-showroom-e2e
