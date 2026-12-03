@@ -9,6 +9,9 @@ import tempfile
 from pathlib import Path
 
 import pytest
+import yaml
+
+from .hub_render import resource
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 HUB_CHART = REPO_ROOT / "hub" / "helm"
@@ -96,17 +99,16 @@ def test_hub_spoke_renders_multi_cluster_creds_job():
     assert rendered.count("kind: ClusterPermission") >= 2
     assert "pre-install,pre-upgrade" in rendered
     assert "cluster:hub:system:serviceaccount:hub:mcp-noc-openshift" in rendered
-    # Name-scoped Hive secret gets only (no unrestricted secrets list rule).
-    secrets_blocks = [
-        block
-        for block in rendered.split("- apiGroups:")
-        if 'resources: ["secrets"]' in block or 'resources: ["secrets"]' in block
-    ]
-    assert secrets_blocks, "expected secrets RBAC rules in rendered manifests"
-    for block in secrets_blocks:
-        if "resourceNames:" in block:
-            assert 'verbs: ["get"]' in block or 'verbs: ["get"]' in block
-            assert 'verbs: ["get", "list"]' not in block
+    docs = [doc for doc in yaml.safe_load_all(rendered) if doc]
+    creds_role = resource(docs, "ClusterRole", "hub-multi-cluster-creds-hub")
+    (secrets_rule,) = [rule for rule in creds_role["rules"] if "secrets" in rule["resources"]]
+    assert secrets_rule["verbs"] == ["get"]
+    assert set(secrets_rule["resourceNames"]) == {
+        "edge-site-01-admin-kubeconfig",
+        "edge-site-01-kubeconfig",
+        "edge-site-02-admin-kubeconfig",
+        "edge-site-02-kubeconfig",
+    }
     # Hub-spoke must not emit the same-cluster edge RBAC hook.
     assert "templates/edge-rbac-job.yaml" not in rendered
     assert "templates/edge-rbac-sa.yaml" not in rendered
