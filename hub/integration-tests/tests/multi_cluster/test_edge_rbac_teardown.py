@@ -69,7 +69,7 @@ def cluster(owners):
     }
 
 
-def teardown(tmp_path, state, namespace, edge_namespace, **env):
+def teardown(tmp_path, state, namespace, edge_namespace, make_args=(), **env):
     state_file = tmp_path / "cluster.json"
     state_file.write_text(json.dumps(state))
     bin_dir = tmp_path / "bin"
@@ -78,7 +78,7 @@ def teardown(tmp_path, state, namespace, edge_namespace, **env):
     fake.write_text(f"#!{sys.executable}\n{FAKE_OC}")
     fake.chmod(0o755)
     result = subprocess.run(
-        ["make", "edge-rbac-teardown", f"NAMESPACE={namespace}", f"EDGE_NAMESPACE={edge_namespace}"],
+        ["make", "edge-rbac-teardown", f"NAMESPACE={namespace}", f"EDGE_NAMESPACE={edge_namespace}", *make_args],
         cwd=REPO_ROOT,
         env={**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
              "FAKE_CLUSTER": str(state_file), **env},
@@ -149,3 +149,66 @@ def test_fails_when_ownership_cannot_be_checked(tmp_path):
 
     assert result.returncode != 0
     assert names(after) == names(state)
+
+
+def test_teardown_uses_custom_fullname_hook_names(tmp_path):
+    # fullnameOverride=demo yields demo-edge-rbac-<namespace>, not hub-edge-rbac-*.
+    namespace, edge = "team-a-hub", "team-a-edge"
+    custom = f"demo-edge-rbac-{namespace}"
+    owners = {
+        custom: namespace,
+        f"hub-edge-rbac-{namespace}": namespace,
+        f"noc-openshift-mcp-{edge}": edge,
+    }
+
+    result, state = teardown(
+        tmp_path,
+        cluster(owners),
+        namespace,
+        edge,
+        make_args=[f"EDGE_RBAC_HOOK_NAMES={custom}"],
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert names(state) == names(
+        cluster({f"hub-edge-rbac-{namespace}": namespace})
+    )
+
+
+def test_hook_name_script_reads_custom_fullname_from_helm(tmp_path):
+    fake_helm = tmp_path / "helm"
+    fake_helm.write_text(
+        f"""\
+#!{sys.executable}
+import sys
+if sys.argv[1] == "status":
+    raise SystemExit(0)
+if sys.argv[1:3] == ["get", "hooks"]:
+    print('''---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: demo-edge-rbac-team-a-hub
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: demo-edge-rbac-team-a-hub
+''')
+    raise SystemExit(0)
+raise SystemExit(f"unexpected helm args: {{sys.argv!r}}")
+"""
+    )
+    fake_helm.chmod(0o755)
+
+    result = subprocess.run(
+        ["bash", "scripts/edge-rbac-hook-names.sh", "hub", "team-a-hub"],
+        cwd=REPO_ROOT,
+        env={**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "demo-edge-rbac-team-a-hub"

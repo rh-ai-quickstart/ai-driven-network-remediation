@@ -58,6 +58,7 @@ logs/
 *.tmp
 *.temp
 *.bak
+.edge-rbac-hooks.*
 
 # Secrets (gitignored, never commit)
 secrets/
