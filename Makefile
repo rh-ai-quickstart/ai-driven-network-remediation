@@ -733,6 +733,12 @@ acm-teardown:
 	@echo "WARN: 'make acm-teardown' is deprecated; use 'make teardown'"
 	$(MAKE) teardown
 
+.PHONY: _check-edge-namespace-exclusive
+_check-edge-namespace-exclusive:
+ifeq ($(EDGE_RBAC_ENABLED),true)
+	@bash scripts/check-edge-namespace-exclusive.sh "$(EDGE_NAMESPACE)" "$(NAMESPACE)"
+endif
+
 .PHONY: helm-install
 helm-install: namespace helm-depend validate-topology
 ifeq ($(ENABLE_AAP_MOCK),false)
@@ -742,6 +748,7 @@ ifeq ($(ENABLE_LIGHTSPEED),true)
 	$(MAKE) _check-lightspeed-operator
 endif
 ifeq ($(ENABLE_HUB),true)
+	$(MAKE) _check-edge-namespace-exclusive
 	$(MAKE) check-adnr-llm-config
 	@helm upgrade --install $(RELEASE) hub/helm \
 		--namespace $(NAMESPACE) \
@@ -763,9 +770,14 @@ helm-erase-hub:
 	oc delete pvc s4-data --namespace $(NAMESPACE) --ignore-not-found
 	oc delete pvc data-gitea-0 --namespace $(NAMESPACE) --ignore-not-found
 
+# Captured before helm uninstall; hook manifests are gone with the release.
+EDGE_RBAC_HOOKS_FILE := $(CURDIR)/.edge-rbac-hooks.$(NAMESPACE)
+
 .PHONY: helm-uninstall
 helm-uninstall:
 ifeq ($(ENABLE_HUB),true)
+	@bash scripts/edge-rbac-hook-names.sh "$(RELEASE)" "$(NAMESPACE)" \
+		> "$(EDGE_RBAC_HOOKS_FILE)" 2>/dev/null || : > "$(EDGE_RBAC_HOOKS_FILE)"
 	helm uninstall $(RELEASE) --namespace $(NAMESPACE) --ignore-not-found
 	oc delete pvc pg-data-pgvector-0 --namespace $(NAMESPACE) --ignore-not-found
 	oc delete pvc -l app=kafka --namespace $(NAMESPACE) --ignore-not-found
@@ -779,6 +791,7 @@ ifeq ($(ENABLE_LANGFUSE),true)
 endif
 endif
 	$(MAKE) edge-rbac-teardown
+	@rm -f "$(EDGE_RBAC_HOOKS_FILE)"
 	oc delete namespace $(EDGE_NAMESPACE) --ignore-not-found
 	oc delete namespace $(NAMESPACE) --ignore-not-found
 
@@ -828,13 +841,28 @@ _check-lightspeed-operator: _require-aap-operator
 
 .PHONY: edge-rbac-teardown
 edge-rbac-teardown:
-	sed 's/EDGE_NAMESPACE_PLACEHOLDER/$(EDGE_NAMESPACE)/g' hub/mcp-servers/mcp-openshift/deploy/edge-rbac.yaml \
-		| oc delete -n $(EDGE_NAMESPACE) --ignore-not-found -f -
+	oc delete serviceaccount/noc-openshift-mcp secret/noc-openshift-mcp-token -n $(EDGE_NAMESPACE) --ignore-not-found
+	# Cluster-scoped RBAC is deleted only if it belongs to this installation.
+	# Unprefixed name from hub/mcp-servers/mcp-openshift/deploy/setup-edge-rbac.sh
+	bash scripts/delete-owned-cluster-rbac.sh noc-openshift-mcp $(EDGE_NAMESPACE)
 	# Helm edge-rbac Job scopes ClusterRole(Binding) as noc-openshift-mcp-<ns>
-	oc delete clusterrolebinding noc-openshift-mcp-$(EDGE_NAMESPACE) --ignore-not-found
-	oc delete clusterrole noc-openshift-mcp-$(EDGE_NAMESPACE) --ignore-not-found
-	oc delete clusterrolebinding hub-edge-rbac-hub --ignore-not-found
-	oc delete clusterrole hub-edge-rbac-hub --ignore-not-found
+	bash scripts/delete-owned-cluster-rbac.sh noc-openshift-mcp-$(EDGE_NAMESPACE) $(EDGE_NAMESPACE)
+	# Setup Job RBAC are Helm hooks named <network.fullname>-edge-rbac-<ns>. Read the
+	# name from helm (or EDGE_RBAC_HOOK_NAMES / pre-uninstall stamp) so a custom
+	# fullnameOverride is not left behind.
+	@hooks="$(EDGE_RBAC_HOOK_NAMES)"; \
+	if [ -z "$$hooks" ] && [ -f "$(EDGE_RBAC_HOOKS_FILE)" ]; then \
+		hooks=$$(tr '\n' ' ' < "$(EDGE_RBAC_HOOKS_FILE)"); \
+	fi; \
+	if [ -z "$$hooks" ]; then \
+		hooks=$$(bash scripts/edge-rbac-hook-names.sh "$(RELEASE)" "$(NAMESPACE)" 2>/dev/null || true); \
+	fi; \
+	if [ -z "$$hooks" ]; then \
+		hooks="hub-edge-rbac-$(NAMESPACE)"; \
+	fi; \
+	for name in $$hooks; do \
+		bash scripts/delete-owned-cluster-rbac.sh "$$name" "$(NAMESPACE)"; \
+	done
 	oc delete secret noc-openshift-edge-kubeconfig -n $(NAMESPACE) --ignore-not-found
 
 # ══════════════════════════════════════════════════════════════════════

@@ -80,15 +80,34 @@ def _parse_tool_content(content) -> dict:
     return {}
 
 
+def _is_unrouted_tool(resp, tool_name: str) -> bool:
+    """True when LlamaStack could not route the call, so the tool never ran.
+
+    LlamaStack then reports the tool name as if it were a tool group.
+    """
+    return resp.status_code == 400 and f"Tool_group `{tool_name}` not served by any of the providers" in resp.text
+
+
 async def invoke_tool(tool_name: str, kwargs: dict, *, timeout_seconds: float | None = None) -> dict:
     """Call an MCP tool via LlamaStack's /v1/tool-runtime/invoke endpoint."""
     logger.info(f"MCP tool invoke: {tool_name} args={kwargs}")
     request_options = {"timeout": timeout_seconds} if timeout_seconds is not None else {}
-    resp = await get_http_client().post(
-        "/v1/tool-runtime/invoke",
-        json={"tool_name": tool_name, "kwargs": kwargs},
-        **request_options,
-    )
+
+    async def post():
+        return await get_http_client().post(
+            "/v1/tool-runtime/invoke",
+            json={"tool_name": tool_name, "kwargs": kwargs},
+            **request_options,
+        )
+
+    resp = await post()
+    # LlamaStack maps tools to tool groups in memory and fills that map only when
+    # tools are listed, so it is empty again after LlamaStack restarts. Only this
+    # rejection is retried: any other failure may come from a call that ran.
+    if _is_unrouted_tool(resp, tool_name):
+        logger.warning(f"LlamaStack cannot route {tool_name}; listing tools and retrying once")
+        if await warm_tool_cache():
+            resp = await post()
     resp.raise_for_status()
     data = resp.json()
     if data.get("error_message"):

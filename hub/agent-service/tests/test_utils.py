@@ -150,3 +150,70 @@ class TestBuildLaunchExtraVarsBareDeployment:
         assert result["deployment_name"] == "edge-nginx"
         assert result["pod_name"] == "edge-nginx-6b7f8c9d4-x2k9z"
         assert result["edge_site_id"] == "edge-01"
+
+
+# LlamaStack maps tool names to tool groups in memory and only fills that map
+# when tools are listed, so a LlamaStack restart makes every invoke fail until
+# the tools are listed again.
+def _unrouted(tool_name):
+    return _response(
+        {"detail": f"Tool_group `{tool_name}` not served by any of the providers: model-context-protocol."},
+        status=400,
+    )
+
+
+def _tool_list():
+    return _response({"data": [{"name": "launch_job"}]}, method="GET", url="http://test/v1/tools")
+
+
+async def test_invoke_lists_tools_and_retries_after_llamastack_restart(_mock_client):
+    ok = _response({"content": json.dumps({"success": True, "job_id": 7})})
+    _mock_client.post.side_effect = [_unrouted("launch_job"), ok]
+    _mock_client.get.return_value = _tool_list()
+
+    result = await invoke_tool("launch_job", {"job_template_name": "x"}, timeout_seconds=90)
+
+    assert result == {"success": True, "job_id": 7}
+    _mock_client.get.assert_awaited_once_with("/v1/tools")
+    assert _mock_client.post.await_count == 2
+    first, retry = _mock_client.post.await_args_list
+    assert retry == first
+
+
+async def test_invoke_retries_only_once_when_tool_stays_unrouted(_mock_client):
+    _mock_client.post.side_effect = [_unrouted("launch_job"), _unrouted("launch_job")]
+    _mock_client.get.return_value = _tool_list()
+
+    with pytest.raises(httpx.HTTPStatusError):
+        await invoke_tool("launch_job", {})
+
+    assert _mock_client.post.await_count == 2
+
+
+async def test_invoke_does_not_retry_when_listing_tools_fails(_mock_client):
+    _mock_client.post.return_value = _unrouted("launch_job")
+    _mock_client.get.side_effect = httpx.ConnectError("refused")
+
+    with pytest.raises(httpx.HTTPStatusError):
+        await invoke_tool("launch_job", {})
+
+    assert _mock_client.post.await_count == 1
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        _response({"detail": "Invalid value: missing argument"}, status=400),
+        _unrouted("some_other_tool"),
+        _response({"detail": "Tool_group `create_incident` not served by any of the providers"}, status=500),
+    ],
+    ids=["other-400", "other-tool", "server-error"],
+)
+async def test_invoke_never_repeats_calls_that_may_have_run(_mock_client, response):
+    _mock_client.post.return_value = response
+
+    with pytest.raises(httpx.HTTPStatusError):
+        await invoke_tool("create_incident", {})
+
+    assert _mock_client.post.await_count == 1
+    _mock_client.get.assert_not_awaited()
