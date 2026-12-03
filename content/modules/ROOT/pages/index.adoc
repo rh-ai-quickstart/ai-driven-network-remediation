@@ -10,7 +10,7 @@ This walkthrough introduces the components and guides you through the Network an
 == What you will learn
 
 * Follow an incident from investigation and runbook retrieval to an automation decision.
-* See how the workflows select Ansible Automation Platform (AAP) templates. In this environment, AAP is simulated.
+* Use Ansible Automation Platform (AAP) and Red Hat Ansible Lightspeed to run existing playbooks or generate a new response.
 * Follow RAN anomaly detection, root-cause classification, and an AI-generated explanation.
 * Inspect automation results and incidents that need human investigation.
 
@@ -21,7 +21,6 @@ You should recognize pods, deployments, namespaces, and logs.
 Model training, GPUs, and cluster administration are not required.
 
 Allow about *{lab-duration}*.
-The console link and credentials are in your order details.
-RAN is optional: some environments include only the Network workflow.
+Start with the application links on the xref:02-details.adoc[Access and lab details] page. Use the OpenShift credentials from your assigned RHDP lab details.
 
 Continue to xref:01-overview.adoc[workflow and architecture] for a tour of the system before opening the applications.

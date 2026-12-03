@@ -1,18 +1,17 @@
 = Module 5: Follow the RAN workflow
 :toc: macro
 :toclevels: 1
+include::partial$seat-namespaces.adoc[]
 
 An operator investigating a radio fault needs to distinguish an unusual signal from a diagnosis and an action. In this module, follow one KPI sample through those three decisions.
 
 *Estimated time:* 15 minutes.
 
-NOTE: This module requires an environment that includes RAN. Skip it if there is no `hub-ran-frontend` Route.
-
 == Learning objectives
 
 * Trace a RAN incident through Kafka, two predictors, retrieval, explanation, and automation.
 * Distinguish anomaly detection confidence from root-cause classification confidence.
-* Follow the mapped AAP job and interpret its simulated result.
+* Follow an AAP job and check the resulting RAN simulator state.
 
 == How this workflow differs
 
@@ -28,16 +27,17 @@ flowchart TB
   rca --> explanation["Document retrieval<br/>and MaaS explanation"]
   explanation --> mapping["Map fault category<br/>to AAP template"]
   mapping --> job["Run AAP job"]
-  job --> result["Publish remediation result"]
+  job --> simulator["Update RAN simulator"]
+  simulator --> result["Publish remediation result"]
 ....
 
-The two Mantis predictors are external services configured for this environment. The anomaly predictor answers whether a window is anomalous. The root-cause predictor assigns a fault category. Each sample contains 128 timesteps across 18 KPI channels.
+Both Mantis predictors run on CPU in the application namespace. The anomaly predictor answers whether a window is anomalous. The root-cause predictor assigns a fault category. Each sample contains 128 timesteps across 18 KPI channels.
 
 The classifier determines the AAP template. The MaaS LLM uses `telco_oran_docs` to explain the fault and recommend a fix.
 
 == Exercise 1: Inject and identify a sample
 
-The antenna failure button publishes a sample KPI window. If the predictors classify it as an antenna failure, the workflow maps it to `ran-cell-recovery`. Follow the actual classification and the simulated job.
+The antenna failure button publishes a sample KPI window. If the predictors classify it as an antenna failure, the workflow maps it to `ran-cell-recovery`, which updates the controlled RAN simulator. Follow the actual classification and job, then verify the simulator state.
 
 . Open the RAN dashboard using your assigned URL, and authenticate with OpenShift if prompted. Select *Anomaly List* if the grid view is open.
 . Review dependency warnings. Resolve required dependency failures using xref:03-environment.adoc[application readiness] before interpreting a missing result.
@@ -45,7 +45,7 @@ The antenna failure button publishes a sample KPI window. If the predictors clas
 . Record the returned *Incident*, scenario, *Topic*, and *Offset*. These identify the injected sample and its Kafka publication. They do not yet demonstrate successful detection or remediation.
 +
 .Example antenna failure trigger.
-image::ran-antenna-trigger.png[Antenna failure demo trigger showing incident ID topic and offset,link=self,window=blank]
+image::ran-antenna-trigger.png[Antenna failure demo trigger showing the incident ID and Kafka offset,link=self,window=blank]
 +
 . Wait for the dashboard to refresh. Find that exact incident ID under *Recent Anomalies*. Processing is asynchronous; the trigger's timing hint is not a completion guarantee.
 
@@ -56,27 +56,25 @@ image::ran-antenna-trigger.png[Antenna failure demo trigger showing incident ID 
 
 == Exercise 2: Follow diagnosis and automation
 
-. On the matching card, record *Anomaly detection confidence*, *Mantis RCA*, and *RCA confidence*.
-+
-.Example incident card with mocked AAP. Your job IDs and output can differ.
-image::ran-antenna-incident.png[Antenna failure incident card showing prediction explanation and simulated job outcome,link=self,window=blank]
-+
-The intended classification is `Antenna Failure`; record the actual prediction if it differs.
-+
+. On the matching card, record *Anomaly detection confidence*, *Mantis RCA*, and *RCA confidence*. The intended classification is `Antenna Failure`. Record the actual prediction if it differs.
 . Read *LLM Explanation* and *Recommended Fix*. Note one KPI or documentation reference used to explain the fault. If no reference is present, record that limitation instead of supplying one yourself.
 . Inspect *Job*, *Job outcome*, *Job ID*, and *Job result* as they appear. For an `Antenna Failure` classification, the mapping selects `ran-cell-recovery`.
++
+.Example antenna failure incident with a successful AAP job.
+image::ran-antenna-incident.png[Antenna failure incident card showing the Remediated badge and a successful ran-cell-recovery job,link=self,window=blank]
 . In *RAN Chat*, enter `Explain incident YOUR-INCIDENT-ID and its recommended fix`, replacing the placeholder with your ID. Check that the response refers to your incident. Compare its explanation with the card, and record the model source displayed beneath the chat.
-. If a job ID is present, open the `aap-mock` pod *Logs* in `{app_namespace}` and find the matching `Launched job` line. Check that its template is `ran-cell-recovery` for an `Antenna Failure` classification. If no job was launched, record the displayed failure stage.
+. If a job ID is present, open that job in the *AAP console*. Check its template, incident variables, output, and status. The template name may include a prefix before `ran-cell-recovery`. If no job was launched, record the displayed failure stage.
+. If a job ran, inspect `adnr-ran-state` under *Workloads → ConfigMaps* in `{edge_namespace}`. For a successful run, check that `status` is `healthy`, `incident_id` matches this run, and `last_action` matches the selected action. For `Antenna Failure`, expect `ran-cell-recovery`.
 
 === Verify
 
 * You can distinguish the two predictor outputs from the LLM explanation.
 * The selected template agrees with the actual classifier category.
-* You can explain why the *Remediated* badge does not show that a radio fault was repaired.
+* A successful run shows a completed AAP job, the *Remediated* badge, and simulator state matching the incident and selected action. If it fails, inspect the displayed stage and job output.
 
 [IMPORTANT]
 ====
-The KPI input is a sample, AAP is simulated, and no radio equipment is connected. The simulated job output can report a change even though nothing changed. Neither model confidence score measures the probability that a repair succeeded.
+AAP executes a real playbook against a controlled RAN simulator. The KPI input is a sample, and no physical radio equipment is connected. Neither model confidence score measures the probability that a repair succeeded.
 ====
 
 == Troubleshooting

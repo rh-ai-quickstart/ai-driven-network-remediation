@@ -45,7 +45,7 @@ Audit record published incident_id=166143b8-6dd6-4d54-bfe0-388ed3bcf99a decision
 +
 The audit record links the decision to your incident. A failed AAP job or timeout can also lead to escalation.
 +
-. If automation was attempted, find its recorded job ID in the `aap-mock` pod logs.
+. If automation was attempted, use its recorded job ID to inspect the result in AAP.
 . Note why automation could not proceed, any missing evidence, and what a human should investigate next.
 
 === Verify

@@ -18,11 +18,7 @@ The decision can follow one of three paths:
 * Escalate to a mock ServiceNow ticket when automation is unsupported or a Lightspeed generation or execution attempt fails.
 
 The workflow publishes its recorded outcome for the Network dashboard, including available job and ticket references.
-
-[IMPORTANT]
-====
-This demo environment simulates AAP and ServiceNow and does not enable Lightspeed. Automation requests and tickets are recorded, but no playbook runs. The descriptions on this page explain the full quickstart.
-====
+The lab uses real AAP execution against its example workloads.
 
 == RAN: detect, classify, explain, and respond
 
@@ -31,7 +27,7 @@ The anomaly predictor decides whether it is unusual.
 Normal results stop at detection; anomalous results continue to the root-cause analysis (RCA) predictor, which assigns a fault category.
 
 Retrieved RAN documentation and the Models-as-a-Service (MaaS) language model supply an explanation and recommended fix.
-The remediation service maps the predictor's category to an existing AAP template and launches it. In this environment, the job is simulated and no radio equipment or simulator changes.
+The remediation service maps the predictor's category to an existing AAP template and executes it against the lab's RAN simulator.
 The language model does not choose the category or template, and this workflow has no Lightspeed or ServiceNow branch.
 
 The RAN dashboard brings together the prediction, explanation, and automation result for each incident.
@@ -48,15 +44,15 @@ Use this table as a reference during the exercises.
 |Network agent and MCP tools
 |The agent investigates alerts and chooses a response. MCP tools obtain current Kubernetes observations and provide access to automation and ticketing.
 |Mantis predictors
-|Two predictors, hosted outside this demo environment, perform separate tasks: anomaly detection identifies unusual measurement windows; RCA assigns a fault category.
+|Two CPU-based predictors perform separate tasks: anomaly detection identifies unusual measurement windows; RCA assigns a fault category.
 |Llama Stack and MaaS
 |Llama Stack connects services to the language model through MaaS, document retrieval, and the Network workflow's tools. The language model supports Network diagnosis and explains RAN predictions.
 |Document ingestion, object storage, and pgvector
 |Ingestion prepares Network runbooks and RAN reference documents from object storage for retrieval-augmented generation (RAG). Separate collections in PostgreSQL/pgvector provide relevant passages for each workflow.
 |Ansible Automation Platform (AAP)
-|In the full quickstart, executes existing remediation templates and generated playbooks, and records job status and output. Network uses AAP through MCP; RAN calls the controller API directly. This environment uses a mock that runs no playbooks.
+|Executes existing remediation templates and generated playbooks, and records job status and output. Network uses AAP through MCP; RAN calls the controller API directly.
 |Red Hat Ansible Lightspeed and Gitea
-|Not enabled in this environment. In the full quickstart, Lightspeed generates a playbook for a selected Network corrective action. The agent validates the playbook, stores it in Gitea, synchronizes the AAP project, and launches its job.
+|Lightspeed generates a playbook for a selected Network corrective action. The agent validates the playbook, stores it in Gitea, synchronizes the AAP project, and launches its job.
 |ServiceNow mock
 |Stores Network escalation tickets for human review. RAN does not use this ticketing path.
 |Network and RAN dashboards
