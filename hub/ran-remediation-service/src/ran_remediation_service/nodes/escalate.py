@@ -62,6 +62,13 @@ async def escalate_node(state: RemediationState) -> dict:
     )
     if state.escalation_reason == "low_confidence":
         description += "\nRCA confidence is below the automation threshold. Investigate the classification before taking action."
+    elif state.escalation_reason == "remediation_failed":
+        description += (
+            "\n--- AAP Remediation Attempt ---\n"
+            f"AAP Job ID: {state.job_id}\n"
+            f"Failure Stage: {state.failure_stage}\n"
+            f"Failure Reason: {state.failure_reason}"
+        )
 
     logger.info("Creating RAN ServiceNow incident: incident_id={} {}", state.incident_id, short_description)
     try:
@@ -84,6 +91,8 @@ async def escalate_node(state: RemediationState) -> dict:
     except Exception as exc:  # noqa: BLE001 - Keep auditing if ticket creation fails.
         reason = str(exc) or type(exc).__name__
         logger.warning("RAN ServiceNow escalation failed: incident_id={} error={}", state.incident_id, reason)
+        if state.escalation_reason == "remediation_failed":
+            return {"servicenow_ticket": None, "servicenow_error": reason}
         return {
             "servicenow_ticket": None,
             "failure_stage": "servicenow_escalation",
@@ -92,4 +101,4 @@ async def escalate_node(state: RemediationState) -> dict:
         }
 
     logger.info("RAN ServiceNow ticket created: incident_id={} ticket={}", state.incident_id, ticket)
-    return {"servicenow_ticket": ticket, "timestamp": now_iso()}
+    return {"servicenow_ticket": ticket, "timestamp": state.timestamp or now_iso()}

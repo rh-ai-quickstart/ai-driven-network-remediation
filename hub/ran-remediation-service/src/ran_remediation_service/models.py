@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-EscalationReason = Literal["manual_category", "unknown_category", "low_confidence"]
+EscalationReason = Literal["manual_category", "unknown_category", "low_confidence", "remediation_failed"]
 
 
 class RemediationState(BaseModel):
@@ -25,10 +25,11 @@ class RemediationState(BaseModel):
     # ── Set by decide node ────────────────────────────────────────
     template_name: str = ""
     extra_vars: dict = Field(default_factory=dict)
-    escalation_reason: EscalationReason | None = None
+    escalation_reason: EscalationReason | None = None  # Also set by remediate after an unsuccessful job.
 
     # ── Set by escalate node ──────────────────────────────────────
     servicenow_ticket: str | None = None
+    servicenow_error: str = ""
 
     # ── Set by remediate node ─────────────────────────────────────
     job_id: str = ""
