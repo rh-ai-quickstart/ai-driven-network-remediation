@@ -46,3 +46,7 @@ class RemediationState(BaseModel):
     # ── Internal timing (same pattern as Workflow 1 IncidentState) ─
     incident_start_ms: float = Field(default_factory=lambda: time.time() * 1000)
     total_duration_ms: float = 0.0
+
+    @property
+    def escalation_priority(self) -> int:
+        return 2 if self.escalation_reason == "manual_category" else 3

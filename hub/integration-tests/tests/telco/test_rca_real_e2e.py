@@ -270,7 +270,9 @@ def test_pinned_fixture_reaches_chat_in_expected_guidance_mode(ran_chatbot_clien
             time.sleep(5)
     assert remediation is not None, f"incident {incident_id} did not reach remediation"
     category = anomaly["root_cause_category"]
+    expected_status = "completed" if remediation["success"] else "failed"
     if category in MANUAL_CATEGORIES:
+        expected_status = "escalated"
         assert remediation["escalation_reason"] == "manual_category"
         assert remediation["servicenow_ticket"], remediation["failure_reason"]
         assert remediation["template_name"] == ""
@@ -314,13 +316,16 @@ def test_pinned_fixture_reaches_chat_in_expected_guidance_mode(ran_chatbot_clien
              if item["incident_id"] == incident_id),
             None,
         )
-        if joined and joined["remediation_job_status"] == remediation["job_status"]:
+        if joined and joined["remediation_status"] == expected_status:
             break
         time.sleep(2)
     assert joined is not None
     assert joined["remediation_template_name"] == remediation["template_name"]
     assert joined["remediation_job_status"] == remediation["job_status"]
-    assert joined["remediation_status"] == ("completed" if remediation["success"] else "failed")
+    assert joined["remediation_status"] == expected_status
+    if expected_status == "escalated":
+        assert joined["remediation_escalation_reason"] == remediation["escalation_reason"]
+        assert joined["remediation_servicenow_ticket"] == remediation["servicenow_ticket"]
     assert joined["root_cause_category"] == anomaly["root_cause_category"]
     if SCENARIO == "doppler_shift_severe":
         assert joined["remediation_template_name"] == "ran-doppler-shift-response"

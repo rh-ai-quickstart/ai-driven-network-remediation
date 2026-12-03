@@ -2,6 +2,8 @@
 {{- $slackSecret := dig "slack" "existingSecret" "" .Values.ranRemediationService -}}
 {{- $sharedSlackToken := dig "slack" "botToken" "" (.Values.global | default dict) -}}
 {{- $usesSharedSlackToken := and $sharedSlackToken (not $slackSecret) -}}
+{{- $sharedServiceNowUrl := dig "servicenow" "url" "" (.Values.global | default dict) -}}
+{{- $serviceNowUrl := coalesce .Values.ranRemediationService.env.servicenowInstanceUrl $sharedServiceNowUrl | default "" | trim | trimSuffix "/" -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -51,6 +53,8 @@ spec:
               value: {{ $slackEnabled | quote }}
             - name: SLACK_CHANNEL
               value: {{ .Values.ranRemediationService.env.slackChannel | quote }}
+            - name: SERVICENOW_INSTANCE_URL
+              value: {{ $serviceNowUrl | quote }}
             - name: POLL_INTERVAL_SECONDS
               value: {{ .Values.ranRemediationService.env.pollIntervalSeconds | quote }}
             - name: JOB_TIMEOUT_SECONDS

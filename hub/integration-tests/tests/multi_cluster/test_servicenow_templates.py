@@ -119,6 +119,23 @@ def test_shared_values_win_over_legacy_settings():
     _toolgroup(docs)
 
 
+@pytest.mark.parametrize("entry_point", ["helm", "make"])
+def test_telco_mock_ticket_links_use_the_browser_url(entry_point):
+    docs = render_hub(
+        ("false", "true"),
+        entry_point,
+        *(
+            ("--set-string", "telco.ranRemediationService.env.servicenowInstanceUrl=http://localhost:8015/")
+            if entry_point == "helm"
+            else ()
+        ),
+        make_vars=("ENABLE_SERVICENOW_MOCK=true", "SERVICENOW_INSTANCE_URL=http://localhost:8015/"),
+    )
+    assert deployment_env(docs, "mcp-noc-servicenow")["SERVICENOW_URL"]["value"] == "http://servicenow-mock:8080"
+    remediation_env = deployment_env(docs, "hub-ran-remediation-service")
+    assert remediation_env["SERVICENOW_INSTANCE_URL"]["value"] == "http://localhost:8015"
+
+
 def test_shared_api_key_rotation_rolls_both_clients_without_changing_the_url():
     legacy_settings = (
         "--set",
@@ -483,6 +500,9 @@ def test_each_profile_can_connect_to_real_servicenow(
         agent_env = deployment_env(docs, "hub-agent-service")
         assert agent_env["SERVICENOW_INSTANCE_URL"]["value"] == "https://external.test"
         assert "noc-servicenow" in agent_env["ENABLED_MCP_SERVERS"]["value"].split(",")
+    if profile[1] == "true":
+        remediation_env = deployment_env(docs, "hub-ran-remediation-service")
+        assert remediation_env["SERVICENOW_INSTANCE_URL"]["value"] == "https://external.test"
     for name in deployments:
         env = deployment_env(docs, name)
         assert env["SERVICENOW_URL"]["value"] == "https://external.test"

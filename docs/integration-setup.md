@@ -129,7 +129,7 @@ Run `make telco-integration-tests NAMESPACE=hub-demo ENABLE_SERVICENOW_MOCK=true
 
 ### Connect a real instance
 
-Set `ENABLE_SERVICENOW_MOCK=false` and `SERVICENOW_INSTANCE_URL=https://your-instance.service-now.com` in `.env`, then load it and run `make helm-install` with your profile and deployment settings. Direct Helm takes the same URL as `global.servicenow.url`. The Network agent uses this URL for incident links by default. Keep `network.agentService.servicenowInstanceUrl` if your users open tickets at a separate browser URL.
+Set `ENABLE_SERVICENOW_MOCK=false` and `SERVICENOW_INSTANCE_URL=https://your-instance.service-now.com` in `.env`, then load it and run `make helm-install` with your profile and deployment settings. Direct Helm takes the same URL as `global.servicenow.url`. The Network agent and RAN remediation service use this URL for incident links by default. If operators open tickets at a separate browser URL, set `network.agentService.servicenowInstanceUrl` or `telco.ranRemediationService.env.servicenowInstanceUrl` for the relevant profile.
 
 Choose one credential configuration. The Helm keys in the table go under `global.servicenow.credentials`.
 

@@ -148,6 +148,8 @@ ranRemediationService:
     kafkaConsumerEnabled: "true"
     # slackEnabled: false  # Omit to inherit global.slack.enabled.
     slackChannel: "#ran-alerts"
+    # Browser URL for ticket links when it differs from global.servicenow.url.
+    servicenowInstanceUrl: ""
     pollIntervalSeconds: "5"
     jobTimeoutSeconds: "120"
     recentResultsLimit: "100"

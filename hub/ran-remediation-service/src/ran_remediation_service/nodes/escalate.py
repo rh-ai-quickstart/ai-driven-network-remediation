@@ -67,7 +67,7 @@ async def escalate_node(state: RemediationState) -> dict:
             {
                 "short_description": short_description,
                 "description": description,
-                "priority": 2 if state.escalation_reason == "manual_category" else 3,
+                "priority": state.escalation_priority,
                 "assignment_group": SERVICENOW_ASSIGNMENT_GROUP,
                 "subcategory": "RAN",
             },

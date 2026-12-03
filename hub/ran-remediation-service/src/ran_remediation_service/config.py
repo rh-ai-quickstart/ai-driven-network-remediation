@@ -25,6 +25,7 @@ AAP_TOKEN = os.getenv("AAP_TOKEN", "")
 LLAMASTACK_HOST = os.getenv("LLAMASTACK_HOST", "llamastack-service")
 LLAMASTACK_PORT = os.getenv("LLAMASTACK_PORT", "8321")
 SERVICENOW_ASSIGNMENT_GROUP = os.getenv("SERVICENOW_ASSIGNMENT_GROUP", "NOC-Team")
+SERVICENOW_INSTANCE_URL = os.getenv("SERVICENOW_INSTANCE_URL", "").strip().rstrip("/")
 
 # Kafka
 KAFKA_BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP", "kafka:9092")
