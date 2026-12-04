@@ -21,6 +21,9 @@ antora:
       mermaid_initialize_options:
         start_on_load: true
     - require: '@andrew-jones/antora-tabs-extension'
+    - require: '@antora/lunr-extension'
+      enabled: false
+      index_by_heading: true
 
 output:
   dir: ./www
