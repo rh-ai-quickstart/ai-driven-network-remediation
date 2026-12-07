@@ -1,4 +1,5 @@
 = Access and lab details
+:page-aliases: 03-environment.adoc, 04-readiness.adoc
 include::partial$seat-namespaces.adoc[]
 ifdef::openshift_cluster_ingress_domain+guid+user[]
 ifndef::network_dashboard_url[:network_dashboard_url: https://hub-frontend-{app_namespace}.{openshift_cluster_ingress_domain}/]
@@ -18,47 +19,74 @@ ifdef::user[]
 endif::[]
 |===
 
-Use these links to sign in before opening the apps in the Showroom right pane. If a link is missing, use the link in your assigned lab details.
+Your *application namespace* runs the dashboards and the services that process incidents, including the Network agent and RAN predictors.
+Your *edge namespace* contains the workloads that Network automation changes and the ConfigMap that records RAN simulator actions.
+
+== Sign in to the lab apps
+
+ifndef::guid,user[]
+The screenshots below show a provisioned lab. You need an assigned Red Hat Demo Platform (RHDP) seat to complete the sign-in steps.
+
+endif::[]
+ifdef::openshift_console_url[]
+. Open the link:{openshift_console_url}[OpenShift console^] or use the *OpenShift* shortcut on the right. Sign in with the *Username* and *Password* under *Your Lab Environment* on your RHDP learner page.
+endif::[]
+ifndef::openshift_console_url[]
+. Open the *OpenShift* shortcut on the right or use the *OpenShift Console* link on your RHDP learner page. Sign in with the *Username* and *Password* under *Your Lab Environment* on that page.
+endif::[]
+ifdef::openshift_console_url[]
+. Open link:{openshift_console_url}/k8s/ns/{app_namespace}/secrets/adnr-aap-console[your AAP viewer credentials^] and reveal the `username` and `password` fields. Use those credentials to sign in to the *AAP* tab in Showroom.
+endif::[]
+ifndef::openshift_console_url[]
+. Ask your facilitator for the AAP viewer credential link. Use those credentials to sign in to the *AAP* tab in Showroom.
+endif::[]
+ifdef::aap_console_url[]
++
+If the tab does not load, open the link:{aap_console_url}[AAP console^] in your browser.
+endif::[]
++
+The quickstart comes with sample remediation playbooks and AAP job templates to run them. After signing in, open *Automation Execution → Templates* and look for `restart-nginx` and `ran-cell-recovery`. The incident workflows launch jobs from these templates in the exercises.
+. Return to Showroom and refresh the page. Open the *Dashboard* tab and confirm that both the Network and RAN dashboards load.
+
+== Explore the dashboards
+
+ifdef::network_dashboard_url+ran_dashboard_url[]
+If the Showroom pane does not load, open the link:{network_dashboard_url}[Network dashboard^] or the link:{ran_dashboard_url}[RAN dashboard^] in your browser.
+
+endif::[]
+=== Network dashboard
+
+The Network dashboard gives you one place to track workload incidents at your edge site and see how each incident was handled.
+
+The *Operations Command Center* shows incident counts and integration status. Farther down, *Demo Mode* sends the sample workload alerts used in the exercises. Expand *Incident Timeline* to see completed incidents, including automation job IDs and escalation ticket numbers. *NOC Chat* answers questions about incidents and integrations.
+
+.Network Dashboard
+image::network-integration-matrix.png[Network Operations Command Center with incident counts and integration status,link=self,window=blank]
+
+=== RAN dashboard
+
+The RAN dashboard (*Telco ORAN* tab) is where you investigate incidents in the edge site's simulated radio access network and follow their resolution.
+
+*Demo Mode* sends sample radio measurements. *Recent Anomalies* shows detected faults, diagnoses, and automation results. *RAN Chat* answers questions about those incidents.
+
+.RAN Dashboard
+image::ran-dashboard.png["RAN Anomaly Command Center showing Demo Mode, Recent Anomalies, and RAN Chat",link=self,window=blank]
+
+[#agent-logs]
+== Check agent logs
+
+The Network agent in the `hub-agent-service` pod investigates workload alerts, consults runbooks, and decides whether to automate a fix or escalate the incident.
 
 ifdef::openshift_console_url[]
-* link:{openshift_console_url}[OpenShift console^]
-* link:{openshift_console_url}/k8s/ns/{app_namespace}/pods[Application pods and agent logs^]
+Open link:{openshift_console_url}/k8s/ns/{app_namespace}/pods[Pods in your application namespace^] in the OpenShift console.
 endif::[]
-ifdef::network_dashboard_url[]
-* link:{network_dashboard_url}[Network dashboard^]
+ifndef::openshift_console_url[]
+In the OpenShift console, select `{app_namespace}` and go to *Workloads → Pods*.
 endif::[]
-ifdef::ran_dashboard_url[]
-* link:{ran_dashboard_url}[RAN dashboard^]
-endif::[]
-ifdef::aap_console_url[]
-* link:{aap_console_url}[AAP console^]
-endif::[]
-ifdef::aap_console_url+openshift_console_url[]
-* link:{openshift_console_url}/k8s/ns/{app_namespace}/secrets/adnr-aap-console[Your AAP viewer credentials^]
-endif::[]
+Open a pod whose name starts with `hub-agent-service-` and select *Logs*.
 
-== Exercise: Sign in to the lab apps
+== Troubleshooting access
 
-. On your private RHDP learner page, find *Username* and *Password* under *Your Lab Environment*, alongside the *Lab Instructions* link. Use those credentials to sign in from the *OpenShift* shortcut or console link above.
-. Open the *Network dashboard* and *RAN dashboard* links above in browser tabs and complete OpenShift sign-in for each. Return to the *Dashboard* tab in Showroom. Select *Telco ORAN* in the dashboard to open RAN, and select *Network* in the RAN dashboard to return. Reload Showroom if the tab was open before you signed in.
-ifdef::aap_console_url+openshift_console_url[]
-. Follow *Your AAP viewer credentials* after signing in to OpenShift. Reveal the `username` and `password` fields in the `adnr-aap-console` Secret.
-endif::[]
-ifdef::aap_console_url[]
-. Open the *AAP console* link and sign in with those viewer credentials. Use *Automation Execution → Jobs* in the *AAP* tab to inspect runs and their output.
-endif::[]
-. Follow *Application pods and agent logs*, open a `hub-agent-service` pod, and select *Logs*. Use the incident ID or Kafka offset from the dashboard to match the workflow.
+If you get an authentication loop, a forbidden response in your project, or an app that will not load, share the URL, namespace, and error with your facilitator.
 
-=== Verify
-
-* Both dashboards load, and you can open the agent logs in your assigned project.
-ifdef::aap_console_url[]
-* Your AAP viewer can open job templates and job output.
-endif::[]
-
-=== Troubleshooting
-
-An authentication loop, forbidden response in your own project, or inaccessible route is an access/deployment issue.
-Record the URL, namespace, and error before triggering incidents.
-
-Continue to xref:03-environment.adoc[Module 1: Explore the applications and check readiness].
+Continue to xref:05-network-crashloop.adoc[Module 1: Follow the Network happy path].

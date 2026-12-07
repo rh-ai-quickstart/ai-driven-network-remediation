@@ -1,61 +1,62 @@
-= Module 4: Follow an intentional escalation
+= Module 3: Follow an intentional escalation
 :toc: macro
 :toclevels: 1
+include::partial$seat-namespaces.adoc[]
 
-An on-call engineer needs a useful handoff when the system cannot justify a safe automated change. This scenario supplies incomplete evidence so you can inspect the escalation path and its mock ticket reference.
+Follow an alert from the Network dashboard to a mock ServiceNow ticket and see why the agent handed it off to an operator.
 
 Estimated time: 10 minutes.
 
 == Learning objectives
 
-* Distinguish successful escalation from successful remediation.
-* Identify the mock ServiceNow ticket associated with an incident.
-* Identify the evidence a human needs before approving a corrective action.
+* Match an escalated incident to its ServiceNow ticket.
+* Use the agent logs to explain why the incident was escalated.
 
-== Exercise: Trigger and review the handoff
+== Exercise 1: Trigger the escalation
 
-The alert reports intermittent failures without enough evidence for a safe change. The intended response is a mock ServiceNow ticket for human review.
+At your edge site, clients report that some requests fail. The available logs end before the failures, leaving the agent with too little evidence to identify the affected component or choose a safe fix. The expected response is to open a mock ServiceNow ticket for an operator to investigate.
 
-. In the *Network dashboard*, click *Trigger Escalation Demo* once.
+. In the *Network dashboard*, go to *Demo Mode* and click *Trigger Escalation Demo* once.
+. Record the *Incident ID*, *Topic*, and *Offset* from the trigger result.
 +
 .Example escalation trigger.
 image::network-escalation-trigger.png[Escalation demo trigger result with incident ID topic offset and event,link=self,window=blank]
 +
-. Record the *Incident ID*, Kafka *Topic* and *Offset*, and the *Event*.
-. Expand *Incident Timeline* and find the matching incident. Record its stage, summary, *AAP Job*, and *SNOW* ticket number. The intended outcome is *Escalated* with a mock ticket.
+. Expand *Incident Timeline* if needed and wait for the card with your incident ID. The expected status is *Escalated*. Record the ticket number shown under *SNOW*.
 +
-.Example escalated incident with a mock ticket number.
-image::network-escalation-timeline.png[Escalated incident showing failed remediation and a mock SNOW ticket number,link=self,window=blank]
+`Result: failed` means the incident still needs a fix. A ticket number under *SNOW* confirms the handoff to ServiceNow.
 +
-The card can show *Escalated* with `Result: failed`: the result describes corrective automation, while a valid *SNOW* number confirms the handoff. The dashboard has no ticket-detail screen; use the card and agent logs below.
+.Example escalated incident with a mock ServiceNow ticket number.
+image::network-escalation-timeline.png[Escalated incident card with a mock ServiceNow ticket number,link=self,window=blank]
+
+=== Verify
+
+The trigger result and completed card show the same incident ID. If the card or ticket number is missing, see <<_troubleshooting>>.
+
+== Exercise 2: Trace the handoff
+
+. In the OpenShift console, open the `hub-agent-service` pod logs in `{app_namespace}`. See xref:02-details.adoc#agent-logs[Check agent logs] for the console path.
+. Find `Workflow completed` with your incident ID, then look back to `Kafka alert received` with the topic and offset you recorded. Read the diagnosis and find `ServiceNow ticket created`. Match the ticket number to the card.
 +
-. In the application namespace's `agent-service` pod *Logs*, find the workflow using your topic and offset. Compare the available analysis and decision with the ticket-creation result.
-+
-In the example below, the analysis classified the issue as `Unknown` with confidence `0.5`: the available logs ended before the reported failures, and no affected component or safe change had been established. The ticket response supplies the *SNOW* number on the example card.
+In this example, the agent reports an `Unknown` cause because the logs stop before the reported failures. The ticket gives the operator a record of the alert and the agent's findings.
 +
 [source,text]
 ----
 Kafka alert received topic=system-alerts partition=0 offset=25
 Root cause analysis: {"failure_type":"Unknown","confidence":0.5,
   "summary":"Intermittent request failures reported by clients; available logs end before the failures. ...", ...}
-Decide node invoked
-MCP tool create_incident succeeded, response={'success': True, 'ticket_number': 'INC0010327', ...}
-Audit record published incident_id=166143b8-6dd6-4d54-bfe0-388ed3bcf99a decision=escalate topic=incident-audit offset=25
+ServiceNow ticket created: INC0010327 url=…
+Workflow completed for Kafka alert offset=25 incident_id=166143b8-6dd6-4d54-bfe0-388ed3bcf99a
 ----
-+
-The audit record links the decision to your incident. A failed AAP job or timeout can also lead to escalation.
-+
-. If automation was attempted, use its recorded job ID to inspect the result in AAP.
-. Note why automation could not proceed, any missing evidence, and what a human should investigate next.
 
 === Verify
 
-* You can connect the incident to its audit decision and explain the reason for escalation.
-* You recorded the ticket number when creation succeeded, or identified why it is unavailable.
-* You identified the evidence needed for the next investigation step.
+You can explain why the agent escalated and match the ticket number in the logs to the incident card.
 
-=== Troubleshooting
+== Troubleshooting
 
-If *SNOW* is `n/a`, inspect the agent logs for a ServiceNow error and check the mock and MCP dependencies. An *Escalated* label alone does not prove ticket creation. If a previously recorded ticket is unavailable, the mock might have restarted and removed its in-memory records.
+* If the card is missing, see xref:05-network-crashloop.adoc#_troubleshooting[Network incident troubleshooting].
+* If *SNOW* shows `n/a`, look for `ServiceNow escalation failed` in the logs. Check *MCP ServiceNow* and *ServiceNow* in the dashboard's *Integration Status Matrix*.
+* If the card has an *AAP Job* ID, open *Automation Execution → Jobs* in the Showroom *AAP* tab and check whether the job failed or timed out.
 
 Continue to xref:08-ran-workflow.adoc[follow the RAN workflow].

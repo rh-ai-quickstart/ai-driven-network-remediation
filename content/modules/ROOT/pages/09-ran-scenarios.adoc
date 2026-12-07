@@ -1,56 +1,45 @@
-= Module 6: Explore RAN scenarios
-include::partial$seat-namespaces.adoc[]
+= Module 5: Compare congestion and normal traffic
 :toc: macro
 :toclevels: 1
 
-Try a congestion scenario, then send normal traffic to see when the RAN workflow takes action.
+Send two radio samples and compare what appears on the dashboard. One shows traffic building up, and the other represents normal radio activity.
 
-*Estimated time:* 10 minutes.
+Estimated time: 10 minutes.
 
 == Learning objectives
 
-* Follow a congestion diagnosis to its mapped automation job.
-* Compare the visible results of fault and normal-traffic samples.
+* Match a congestion diagnosis to its AAP job template.
+* Check which dashboard and AAP results are visible for a normal sample.
 
-== Exercise 1: Try a congestion scenario
+== Exercise 1: Trigger a congestion sample
 
-This sample represents gradually increasing network congestion. The intended classification maps to the `ran-load-balance` AAP template, which updates the RAN simulator. Check the actual classification and job outcome on the incident card.
+This sample represents a radio cell getting busier over time. If the model predicts gradual congestion, the workflow selects `ran-load-balance` to record a load-balancing action in the simulator.
 
-. In the RAN dashboard, select *Anomaly List*. Under *Demo Mode*, click *High Network Congestion (Gradual Buildup)* once.
+. In the RAN dashboard's *Anomaly List*, go to *Demo Mode* and click *High Network Congestion (Gradual Buildup)* once. Record the ID next to *Incident*.
 +
 .Example congestion trigger.
 image::ran-congestion-trigger.png[Gradual congestion demo trigger showing the incident ID and Kafka offset,link=self,window=blank]
 +
-. Wait for the new card under *Recent Anomalies*. Use the incident ID returned by the trigger to identify it.
-. Read *Mantis RCA*, *LLM Explanation*, and *Recommended Fix*. The intended classification is `High Network Congestion (Gradual Buildup)`, with a recommendation addressing congestion. Model predictions and explanation wording can vary.
-. Check *Job* and *Job outcome* on the same card. The congestion category maps to `ran-load-balance`; a successful job shows the *Remediated* badge.
+. Find the card with that ID under *Recent Anomalies*. Check *Mantis RCA* for the predicted fault and read *Recommended Fix* to see what the language model suggests for congestion.
+. Wait for the job result on the incident card. The expected badge is *Remediated*, with `ran-load-balance` under *Job*. Record the outcome. For a different or missing result, see xref:08-ran-workflow.adoc#_troubleshooting[RAN troubleshooting].
 +
 .Example congestion incident with a successful AAP job.
 image::ran-congestion-incident.png[Gradual congestion incident card showing the Remediated badge and a successful ran-load-balance job,link=self,window=blank]
 
 === Verify
 
-* The new incident card shows a diagnosis and recommended fix.
-* The card shows the mapped automation job and its outcome.
+The predicted congestion fault maps to `ran-load-balance`. If your run took a different path, record the diagnosis and job outcome shown.
 
 == Exercise 2: Observe normal traffic
 
-Normal traffic is expected to stop at anomaly detection. The detector does not expose a per-sample completion result for normal predictions, so this exercise records an observation rather than confirming normal classification.
+The normal sample is expected to stop at the first model's detection step. The dashboard shows detected anomalies, so use a one-minute observation to check for activity tied to your sample.
 
-. Wait for the congestion scenario to finish and check that the dashboard shows no required dependency failures.
-. Click *Normal Traffic (No Anomaly)* once. Record the returned incident ID, topic, offset, and publication time.
-. Observe *Recent Anomalies* for one minute. Look for the returned incident ID; earlier fault cards remain visible. Check recent AAP jobs for that ID in job details or variables.
-. Record one result: no matching card or job observed, a matching anomaly appeared, or dependency errors prevented the check. Stop the observation after one minute; this interval is an exercise limit, not a processing guarantee.
+. After recording the congestion result, click *Normal Traffic (No Anomaly)* once in *Demo Mode*. Record the ID next to *Incident* and note the time when the trigger result appears.
+. Watch *Recent Anomalies* for one minute for that exact ID. Earlier fault cards can still be visible.
+. In the Showroom *AAP* tab, open *Automation Execution → Jobs*. If any jobs started during that minute, check their variables for your sample's `incident_id`. Record what you observed, along with any dashboard dependency warning.
 
 === Verify
 
-* You recorded the sample's identifiers, publication time, and observation result.
-* You distinguish successful publication and an absence of visible action from confirmed normal processing.
-
-If dependencies fail or processing is in doubt, open the `ran-anomaly-detector` pod's *Logs* in `{app_namespace}`. Find `ran-metrics message received` with the input topic and offset and check for handler or predictor errors. This confirms receipt, not a normal prediction. Record unresolved processing as unconfirmed and share the identifiers with the facilitator.
-
-== Troubleshooting
-
-Do not ask RAN Chat to confirm a normal incident by ID: chat uses buffered anomalies and can fall back to the latest anomaly when an ID is absent. Always verify the ID in any answer. The *Clear* button clears dashboard service buffers; it does not reset the pipeline, remove Kafka history, or prove normal detection.
+Seeing no matching card or job during that minute is consistent with normal traffic. If a match appears, record what the card or job shows. If a dependency warning interrupts the check, note the incident ID and see xref:08-ran-workflow.adoc#_troubleshooting[RAN troubleshooting].
 
 Continue to xref:10-conclusion.adoc[the workshop conclusion].

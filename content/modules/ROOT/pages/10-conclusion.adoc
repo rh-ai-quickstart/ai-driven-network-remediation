@@ -5,8 +5,8 @@ You followed two AI-assisted operations workflows from an incident or KPI sample
 == What you learned
 
 * Investigated Network incidents using Kubernetes observations, the Model Context Protocol (MCP), and retrieval-augmented generation (RAG).
-* Compared existing Ansible Automation Platform (AAP) templates for restart and resource-exhaustion responses.
-* Explored how Red Hat Ansible Lightspeed generates a playbook for AAP execution, or recorded why the workflow took another path.
+* Followed an Ansible Automation Platform (AAP) restart job that uses a bundled playbook.
+* Traced a Red Hat Ansible Lightspeed playbook for a CPU change through AAP, or identified where the workflow stopped.
 * Inspected an intentional escalation and its mock ServiceNow ticket reference.
 * Compared RAN anomaly detection and root-cause classification with an LLM-generated explanation.
 * Followed mapped RAN automation jobs and checked the resulting simulator state.

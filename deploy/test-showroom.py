@@ -59,9 +59,11 @@ class ShowroomRhdpContracts(unittest.TestCase):
             page = line.split("xref:", 1)[1].split("[", 1)[0]
             pages.append(page)
             self.assertTrue((PAGES / page).is_file(), page)
-        self.assertGreaterEqual(len(pages), 10)
+        self.assertCountEqual(pages, [page.name for page in PAGES.glob("*.adoc")])
         for name in (
             "incident-response.svg",
+            "network-integration-matrix.png",
+            "ran-dashboard.png",
             "network-crashloop-trigger.png",
             "network-cpu-trigger.png",
             "ran-antenna-incident.png",
@@ -72,9 +74,9 @@ class ShowroomRhdpContracts(unittest.TestCase):
         details = (PAGES / "02-details.adoc").read_text()
         self.assertIn("adnr-aap-console", details)
         self.assertIn("hub-frontend-{app_namespace}", details)
-        env = (PAGES / "03-environment.adoc").read_text()
-        self.assertIn("{edge_namespace}", env)
-        self.assertIn("adnr-ran-state", env)
+        ran = (PAGES / "08-ran-workflow.adoc").read_text()
+        self.assertIn("{edge_namespace}", ran)
+        self.assertIn("adnr-ran-state", ran)
         for page in PAGES.glob("*.adoc"):
             text = page.read_text()
             self.assertNotIn("dark-noc-edge", text, page.name)
