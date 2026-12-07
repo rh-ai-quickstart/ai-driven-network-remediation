@@ -74,15 +74,33 @@ async def test_invoke_tool_reports_a_bounded_preview_for_unparseable_responses(l
     }
 
 
-@pytest.mark.parametrize("failure_path", ["/v1/tools", "/v1/tool-runtime/invoke"])
-async def test_invoke_tool_propagates_http_failure(llama_stack, failure_path):
-    tools = llama_stack.get("/v1/tools").respond(503 if failure_path == "/v1/tools" else 200)
+@pytest.mark.parametrize(
+    "listing_failure",
+    [
+        pytest.param(httpx.Response(503), id="unavailable"),
+        pytest.param(httpx.ReadTimeout("Tool listing timed out"), id="timeout"),
+    ],
+)
+async def test_escalate_creates_ticket_when_tool_listing_fails(llama_stack, listing_failure):
+    tools = llama_stack.get("/v1/tools").mock(side_effect=[listing_failure])
+    invoke = llama_stack.post("/v1/tool-runtime/invoke").respond(200, json={"content": json.dumps(_TICKET)})
+
+    result = await escalate.escalate_node(escalate.RemediationState(escalation_reason="manual_category"))
+
+    assert result["servicenow_ticket"] == _TICKET["ticket_number"]
+    assert "servicenow_error" not in result
+    assert tools.call_count == 1
+    assert invoke.call_count == 1
+
+
+async def test_invoke_tool_propagates_http_failure(llama_stack):
+    tools = llama_stack.get("/v1/tools").respond(200)
     invoke = llama_stack.post("/v1/tool-runtime/invoke").respond(503)
 
     with pytest.raises(httpx.HTTPStatusError) as error:
         await escalate._invoke_tool("create_incident", {})
 
-    assert error.value.request.url.path == failure_path
+    assert error.value.request.url.path == "/v1/tool-runtime/invoke"
     assert error.value.response.status_code == 503
     assert tools.called
-    assert invoke.called is (failure_path == "/v1/tool-runtime/invoke")
+    assert invoke.called

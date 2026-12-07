@@ -20,8 +20,11 @@ from ran_remediation_service.models import RemediationState
 async def _invoke_tool(tool_name: str, arguments: dict) -> dict[str, Any]:
     async with httpx.AsyncClient(base_url=f"http://{LLAMASTACK_HOST}:{LLAMASTACK_PORT}", timeout=30.0) as client:
         # Listing the toolgroup populates LlamaStack's invocation routing cache.
-        tools = await client.get("/v1/tools", params={"toolgroup_id": "mcp::noc-servicenow"})
-        tools.raise_for_status()
+        try:
+            tools = await client.get("/v1/tools", params={"toolgroup_id": "mcp::noc-servicenow"})
+            tools.raise_for_status()
+        except httpx.HTTPError as exc:
+            logger.warning("Could not warm the ServiceNow tool routing cache: {}", exc)
         response = await client.post("/v1/tool-runtime/invoke", json={"tool_name": tool_name, "kwargs": arguments})
         response.raise_for_status()
 

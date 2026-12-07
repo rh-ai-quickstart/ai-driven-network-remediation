@@ -319,6 +319,10 @@ async def test_graph_audits_when_escalation_finishes(tool_result):
             "Job 42 finished with status error", id="errored",
         ),
         pytest.param(
+            {"return_value": {"status": "successful", "failed": True}}, 120, "failed", "aap_job",
+            "Job 42 finished with status failed", id="successful-status-with-failure-flag",
+        ),
+        pytest.param(
             {"side_effect": AAPError("Controller unavailable")}, 120, "failed", "aap_poll",
             "Controller unavailable", id="poll-error",
         ),

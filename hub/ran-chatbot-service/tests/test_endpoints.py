@@ -212,20 +212,6 @@ def test_anomalies_reports_human_escalation(client, sample_anomaly, sample_escal
     assert not anomaly["remediation_job_id"]
 
 
-def test_anomalies_reports_legacy_servicenow_error(client, sample_anomaly):
-    client.app.state.recent_anomalies.append(sample_anomaly)
-    client.app.state.recent_remediations.append({
-        "incident_id": sample_anomaly.incident_id,
-        "escalation_reason": "manual_category",
-        "servicenow_ticket": None,
-        "failure_stage": "servicenow_escalation",
-        "failure_reason": "ServiceNow unavailable",
-    })
-
-    anomaly = client.get("/api/anomalies").json()["anomalies"][0]
-    assert anomaly["remediation_servicenow_error"] == "ServiceNow unavailable"
-
-
 def test_classifier_failure_is_visible_without_enrichment_or_remediation(client):
     from ran_chatbot_service.models import IncidentStatus
 

@@ -215,7 +215,7 @@ async def anomalies(request: Request) -> dict:
             del data["timestamp"]
         data["incident_status"] = status.model_dump() if status else None
         r = remediation_index.get(a.incident_id)
-        data["remediation_status"] = get_remediation_status(r) if r is not None else None
+        data["remediation_status"] = get_remediation_status(r) if r else None
         data["remediation_job_id"] = r.get("job_id") if r else None
         data["remediation_template_name"] = r.get("template_name") if r else None
         data["remediation_job_status"] = r.get("job_status") if r else None

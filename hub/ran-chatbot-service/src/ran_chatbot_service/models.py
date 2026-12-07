@@ -20,8 +20,6 @@ def get_remediation_status(record: dict) -> Literal["completed", "failed", "esca
 
 def get_servicenow_error(record: dict) -> str | None:
     error = record.get("servicenow_error")
-    if not error and record.get("failure_stage") == "servicenow_escalation":
-        error = record.get("failure_reason")  # Older escalation records kept the error here.
     return error if isinstance(error, str) and error else None
 
 

@@ -125,6 +125,20 @@ telco:
 For a standalone remediation service, set `RCA_CONFIDENCE_THRESHOLD` in the
 service environment and restart it. The accepted range is 0 through 1.
 
+### Tune the AAP polling timeout
+
+The default polling timeout is 120 seconds. For real playbooks, set it above the
+expected time for the AAP job to reach a terminal state, including time spent
+queued. Set `telco.ranRemediationService.env.jobTimeoutSeconds` in the hub Helm
+values and apply it on the next Helm upgrade. For a standalone service, set
+`JOB_TIMEOUT_SECONDS` in the service environment and restart it.
+
+If polling times out, the service records the job as `timed_out` and attempts to
+open a ServiceNow incident. The job can continue running in AAP. The service
+stops polling and leaves the ticket and audit record as they were at escalation.
+Look up the AAP job ID in the controller before starting manual remediation or
+rerunning the job.
+
 ### Set the ServiceNow assignment group
 
 RAN escalation tickets default to **NOC-Team**, the same group used by the
@@ -309,8 +323,13 @@ mitigate-and-escalate enhancement.
 | `ran-anomalies-enriched` | Consumed | Input — enriched anomaly records from `ran-rca-service` |
 | `ran-remediation-results` | Produced | Audit trail — one record per remediation attempt |
 
-The service uses consumer group `ran-remediation-service` so each anomaly is
-processed **exactly once** even across replicas.
+The consumer group `ran-remediation-service` distributes Kafka partitions across
+replicas. The consumer processes records synchronously and auto-commits offsets
+independently of the graph outcome. If a batch takes longer than Kafka's maximum
+poll interval, a rebalance can redeliver records whose offsets are still
+uncommitted. Reprocessing can launch duplicate AAP jobs or open duplicate
+ServiceNow tickets for the same incident. If the consumer stops after committing
+an offset but before the graph finishes, the group can resume past that record.
 
 ### `ran-remediation-results` record shape
 
@@ -422,7 +441,7 @@ carried forward. [Slack setup and upgrade examples](single-cluster-deploy.md#sla
 | `SLACK_BOT_TOKEN` | *(empty)* | Required when `SLACK_ENABLED=true` |
 | `SLACK_CHANNEL` | `#ran-alerts` | |
 | `POLL_INTERVAL_SECONDS` | `5` | AAP job poll cadence |
-| `JOB_TIMEOUT_SECONDS` | `120` | Max wait per job |
+| `JOB_TIMEOUT_SECONDS` | `120` | AAP job polling timeout in seconds |
 | `RECENT_RESULTS_LIMIT` | `100` | In-memory buffer size for `/remediation-results` |
 
 ---
