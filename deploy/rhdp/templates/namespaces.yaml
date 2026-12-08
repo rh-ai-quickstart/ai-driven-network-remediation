@@ -25,7 +25,7 @@ roleRef:
 subjects:
   - kind: User
     apiGroup: rbac.authorization.k8s.io
-    name: {{ $user }}
+    name: {{ $user | quote }}
 {{- end }}
 ---
 # Both dashboard OAuth proxies check "get namespaces/<hub>" at cluster scope.
@@ -50,5 +50,5 @@ roleRef:
 subjects:
   - kind: User
     apiGroup: rbac.authorization.k8s.io
-    name: {{ $user }}
+    name: {{ $user | quote }}
 {{- end }}

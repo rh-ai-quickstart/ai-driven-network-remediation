@@ -4,8 +4,13 @@
 {{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .Values.guid) }}{{ fail "A DNS-compatible FSC guid is required." }}{{ end }}
 {{- $users := .Values.multi_user.users }}
 {{- if or (empty $users) (ne (len $users) (int .Values.user.count)) }}{{ fail "Select Shared Clusters and provide the matching numbered users and user.count." }}{{ end }}
+{{- $prefix := .Values.user.prefix | default "user" }}
+{{- /* An explicit user1..N list takes precedence over the generation prefix. */}}
+{{- if eq (first $users).username "user1" }}{{ $prefix = "user" }}{{ end }}
+{{- if not (regexMatch "^[a-z0-9-]+$" $prefix) }}{{ fail "The seat prefix may contain only lowercase letters, digits or hyphens." }}{{ end }}
 {{- range $index, $seat := $users }}
-  {{- if ne $seat.username (printf "user%d" (add1 $index)) }}{{ fail "Expected the FSC numbered user list starting at user1." }}{{ end }}
+  {{- $expected := printf "%s%d" $prefix (add1 $index) }}
+  {{- if ne $seat.username $expected }}{{ fail (printf "Expected FSC username %s at seat %d." $expected (add1 $index)) }}{{ end }}
   {{- if gt (len (printf "adnr-%s-%s-bootstrap" $.Values.guid $seat.username)) 63 }}{{ fail "The FSC guid exceeds the AAP Job name limit." }}{{ end }}
 {{- end }}
 {{- if not (and .Values.litemaas.enabled .Values.litemaas.model .Values.litemaas.apiUrl) }}{{ fail "Enable LiteMaaS and supply its model and API URL." }}{{ end }}
