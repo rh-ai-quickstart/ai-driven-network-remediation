@@ -178,6 +178,16 @@ def test_anomalies_remediation_null_when_no_match(client, sample_anomaly):
     assert anomaly["remediation_timestamp"] is None
 
 
+def test_anomalies_reports_pending_when_result_has_no_outcome(client, sample_anomaly, sample_remediation):
+    unknown = sample_remediation.copy()
+    del unknown["success"]
+    client.app.state.recent_anomalies.append(sample_anomaly)
+    client.app.state.recent_remediations.append(unknown)
+
+    anomaly = client.get("/api/anomalies").json()["anomalies"][0]
+    assert anomaly["remediation_status"] == "pending"
+
+
 def test_anomalies_remediation_failed_status(client, sample_anomaly, sample_remediation):
     failed = {**sample_remediation, "success": False, "job_status": "failed",
               "failure_stage": "aap_job", "failure_reason": "Simulated AAP job failure"}
@@ -188,6 +198,18 @@ def test_anomalies_remediation_failed_status(client, sample_anomaly, sample_reme
     assert anomaly["remediation_status"] == "failed"
     assert anomaly["remediation_failure_stage"] == "aap_job"
     assert anomaly["remediation_failure_reason"] == "Simulated AAP job failure"
+
+
+def test_anomalies_reports_human_escalation(client, sample_anomaly, sample_escalation):
+    client.app.state.recent_anomalies.append(sample_anomaly)
+    client.app.state.recent_remediations.append(sample_escalation)
+
+    anomaly = client.get("/api/anomalies").json()["anomalies"][0]
+    assert anomaly["remediation_status"] == "escalated"
+    assert anomaly["remediation_escalation_reason"] == "manual_category"
+    assert anomaly["remediation_servicenow_ticket"] == sample_escalation["servicenow_ticket"]
+    assert anomaly["remediation_servicenow_error"] == sample_escalation.get("servicenow_error")
+    assert not anomaly["remediation_job_id"]
 
 
 def test_classifier_failure_is_visible_without_enrichment_or_remediation(client):
@@ -214,6 +236,7 @@ def test_classifier_failure_is_visible_without_enrichment_or_remediation(client)
     assert incident["incident_status"] == status.model_dump()
     assert incident["root_cause_category"] == ""
     assert incident["remediation_job_id"] is None
+    assert incident["remediation_servicenow_error"] is None
 
 
 def test_failed_status_replaces_prior_enrichment_for_same_incident(client, sample_anomaly, sample_remediation):
@@ -451,6 +474,60 @@ def test_chat_reports_unavailable_explanation_when_model_is_down(mock_model, cli
     assert "[Antenna Failure] Summary:" in reply
     assert "LLM Explanation:\n- unavailable" in reply
     assert "Recommended Fix:\n- unavailable" in reply
+
+
+@pytest.mark.parametrize("status", ["completed", "failed", "escalated"])
+@patch("ran_chatbot_service.call_model", new_callable=AsyncMock)
+def test_chat_model_sees_requested_incident_after_newer_results(
+    mock_model, client, sample_anomaly, sample_remediation, status
+):
+    mock_model.return_value = ("Here is the incident status.", "live")
+    client.app.state.recent_anomalies.append(sample_anomaly)
+    client.app.state.recent_anomalies.extend(
+        sample_anomaly.model_copy(update={"incident_id": f"newer-{index:03d}"}) for index in range(1, 6)
+    )
+    remediation = {
+        **sample_remediation,
+        "success": status == "completed",
+        "job_status": "successful" if status == "completed" else "failed",
+    }
+    if status == "escalated":
+        remediation.update(escalation_reason="remediation_failed", servicenow_ticket="INC0012345")
+    client.app.state.recent_remediations.append(remediation)
+    client.app.state.recent_remediations.extend(
+        {**sample_remediation, "incident_id": f"newer-{index:03d}"} for index in range(1, 6)
+    )
+
+    response = client.post("/api/chat", json={"message": "Was test-001 fixed?"})
+    assert response.status_code == 200
+    prompt = mock_model.await_args.args[0]
+    assert "Incident test-001 (zone=A, app=Twitch)" in prompt
+    assert f"Incident test-001: {status}" in prompt
+    assert "Incident newer-005 (zone=A, app=Twitch)" in prompt
+    assert "Incident newer-001 (" not in prompt
+    assert "Incident newer-005: completed" in prompt
+    assert "Incident newer-001: completed" not in prompt
+    assert "Incident test-001" in response.json()["reply"]
+
+
+@patch("ran_chatbot_service.call_model", new_callable=AsyncMock)
+def test_chat_reports_escalation_when_explanation_is_unavailable(
+    mock_model, client, sample_anomaly, sample_escalation
+):
+    mock_model.return_value = ("", "unreachable")
+    client.app.state.recent_anomalies.append(sample_anomaly.model_copy(update={
+        "root_cause": "", "recommended_fix": "",
+    }))
+    client.app.state.recent_remediations.append(sample_escalation)
+
+    response = client.post("/api/chat", json={"message": "Was test-001 fixed?"})
+    assert response.status_code == 200
+    reply = response.json()["reply"]
+    assert "escalated for human follow-up" in reply
+    assert "manual category" in reply
+    assert (sample_escalation["servicenow_ticket"] or "ServiceNow ticket unavailable") in reply
+    if not sample_escalation["servicenow_ticket"]:
+        assert "ServiceNow ticket unavailable: ServiceNow unavailable" in reply
 
 
 def test_chat_empty_message(client):

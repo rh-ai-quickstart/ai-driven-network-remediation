@@ -56,7 +56,7 @@ from .config import (
 )
 from .demo import DEFAULT_SCENARIO, build_demo_sample, publish_demo_metrics
 from .kafka import AnomaliesConsumer, RemediationConsumer
-from .models import EnrichedAnomaly, IncidentStatus, ModelSource
+from .models import EnrichedAnomaly, IncidentStatus, ModelSource, get_remediation_status, get_servicenow_error
 
 logger = logging.getLogger(__name__)
 
@@ -215,7 +215,7 @@ async def anomalies(request: Request) -> dict:
             del data["timestamp"]
         data["incident_status"] = status.model_dump() if status else None
         r = remediation_index.get(a.incident_id)
-        data["remediation_status"] = ("completed" if r.get("success") else "failed") if r else None
+        data["remediation_status"] = get_remediation_status(r) if r else None
         data["remediation_job_id"] = r.get("job_id") if r else None
         data["remediation_template_name"] = r.get("template_name") if r else None
         data["remediation_job_status"] = r.get("job_status") if r else None
@@ -223,6 +223,9 @@ async def anomalies(request: Request) -> dict:
         data["remediation_timestamp"] = r.get("timestamp") if r else None
         data["remediation_failure_stage"] = r.get("failure_stage") if r else None
         data["remediation_failure_reason"] = r.get("failure_reason") if r else None
+        data["remediation_escalation_reason"] = r.get("escalation_reason") if r else None
+        data["remediation_servicenow_ticket"] = r.get("servicenow_ticket") if r else None
+        data["remediation_servicenow_error"] = get_servicenow_error(r) if r else None
         result.append(data)
 
     failures = []
@@ -249,6 +252,9 @@ async def anomalies(request: Request) -> dict:
             "remediation_timestamp": None,
             "remediation_failure_stage": None,
             "remediation_failure_reason": None,
+            "remediation_escalation_reason": None,
+            "remediation_servicenow_ticket": None,
+            "remediation_servicenow_error": None,
         })
     result = failures + result
     result.sort(
@@ -350,10 +356,18 @@ async def chat(req: ChatRequest, request: Request) -> dict:
     remediations = list(request.app.state.recent_remediations)
     kafka_ok = request.app.state.kafka_consumer.is_connected
 
-    prompt = build_chat_context(msg, anomalies, remediations, history)
+    selected = select_anomaly(msg, anomalies)
+    selected_remediation = None
+    if selected is not None:
+        selected_remediation = next(
+            (r for r in reversed(remediations) if r.get("incident_id") == selected.incident_id),
+            None,
+        )
+    prompt = build_chat_context(
+        msg, anomalies, remediations, history, selected_anomaly=selected, selected_remediation=selected_remediation,
+    )
     raw_reply, model_source = await call_model(prompt, request.app.state.http_client)
 
-    selected = select_anomaly(msg, anomalies)
     explanation_unavailable = selected is not None and (not selected.root_cause or not selected.recommended_fix)
     if model_source != ModelSource.LIVE and not explanation_unavailable:
         return JSONResponse(
@@ -364,7 +378,9 @@ async def chat(req: ChatRequest, request: Request) -> dict:
             },
         )
 
-    reply = format_chat_reply(msg, raw_reply, anomalies)
+    reply = format_chat_reply(
+        msg, raw_reply, selected, anomaly_count=len(anomalies), remediation=selected_remediation,
+    )
 
     history.append({"role": "user", "content": msg})
     history.append({"role": "assistant", "content": reply})

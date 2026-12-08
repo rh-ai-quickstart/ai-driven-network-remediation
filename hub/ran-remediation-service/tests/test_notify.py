@@ -31,13 +31,23 @@ def test_build_payload_success():
     payload = _build_payload(_state(success=True))
     assert "✅" in payload["text"]
     assert "Completed" in payload["text"] or "completed" in payload["text"].lower()
-    assert "attachments" in payload
+    assert payload["attachments"][0]["color"] == "#00AA00"
 
 
 def test_build_payload_failure():
     payload = _build_payload(_state(success=False))
     assert "❌" in payload["text"]
     assert "Failed" in payload["text"] or "failed" in payload["text"].lower()
+    assert payload["attachments"][0]["color"] == "#FF0000"
+
+
+def test_escalation_preserves_ticket_number_without_a_browser_url(monkeypatch):
+    monkeypatch.setattr(notify, "SERVICENOW_INSTANCE_URL", "")
+    state = RemediationState(escalation_reason="manual_category", servicenow_ticket="INC0010001")
+
+    payload = _build_payload(state)
+
+    assert {"type": "mrkdwn", "text": "*Ticket:*\nINC0010001"} in payload["attachments"][0]["blocks"][1]["fields"]
 
 
 def test_build_payload_contains_incident_id():

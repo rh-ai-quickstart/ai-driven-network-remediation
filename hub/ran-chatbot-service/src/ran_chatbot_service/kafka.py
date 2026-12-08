@@ -37,8 +37,8 @@ class AnomaliesConsumer:
 
     The buffer is in ascending Kafka offset order (oldest first): messages are
     always appended in the order they're dispatched, so the newest anomaly is
-    buffer[-1], not buffer[0] — see chat.py's build_chat_context()/
-    format_chat_reply(), which index from the tail for exactly this reason.
+    buffer[-1], not buffer[0] — see chat.py's build_chat_context() and
+    select_anomaly(), which read from the tail for exactly this reason.
     """
 
     def __init__(

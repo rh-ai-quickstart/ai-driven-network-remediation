@@ -11,6 +11,9 @@ Uses the same REST contract as a real ServiceNow instance:
     GET    /api/now/table/sys_user             -> lookup user
     POST   /api/now/table/sys_user             -> create user
 
+Demo navigation:
+    GET    /nav_to.do?uri=<incident query>    -> open one incident by ticket number
+
 Authentication:
     HTTP Basic Auth (SERVICENOW_USERNAME / SERVICENOW_PASSWORD) or
     API key header x-sn-apikey (SERVICENOW_API_KEY env var).
@@ -60,7 +63,7 @@ def _verify_auth(
         and secrets.compare_digest(credentials.password, MOCK_PASSWORD)
     ):
         return credentials.username
-    raise HTTPException(status_code=401, detail="Invalid credentials")
+    raise HTTPException(status_code=401, detail="Invalid credentials", headers={"WWW-Authenticate": "Basic"})
 
 
 def _now() -> str:
@@ -163,6 +166,16 @@ async def list_incidents(
     else:
         candidates = list(incidents.values())
     return {"result": _apply_query_params(candidates, sysparm_query, sysparm_limit, sysparm_fields)}
+
+
+@app.get("/nav_to.do")
+async def open_incident(uri: str, _: str = Depends(_verify_auth)):
+    """Resolve the incident-number deep link used in Slack demo messages."""
+    prefix = "incident.do?sysparm_query=number="
+    sys_id = _incidents_by_number.get(uri.removeprefix(prefix)) if uri.startswith(prefix) else None
+    if sys_id is None:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    return {"result": incidents[sys_id]}
 
 
 # ─── User endpoints ──────────────────────────────────────────────────────────

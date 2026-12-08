@@ -41,7 +41,7 @@ Deployment creates the `lightspeed-generated` project against the bundled Gitea 
 
 ### Prepare RAN automation
 
-Create working playbooks and the matching `ran-*` job templates from the [RAN remediation guide](telco-oran-remediation.md#root-cause--template-mapping-decide-node), including the fallback `ran-generic-remediation`. Configure each template's inventory, execution environment, target-system credentials, and **Prompt on launch** for variables. Deployment does not install these templates or attach their credentials on a real controller.
+Create playbooks and matching job templates for the seven entries in the RAN automation allowlist. The repository provides empty playbooks for exercising the AAP execution path. Configure each template's inventory, execution environment, target-system credentials, and **Prompt on launch** for variables. Deployment does not install these templates or attach their credentials on a real controller. See the [RAN template inventory](telco-oran-remediation.md#aap-template-inventory).
 
 ## Lightspeed
 
@@ -114,7 +114,7 @@ Use the real-integration `AAP_URL` example in [.env.example](../.env.example) an
 
 ## ServiceNow
 
-Network-only, Telco-only, and combined hubs each deploy one `mcp-noc-servicenow` endpoint and register `mcp::noc-servicenow` once with LlamaStack. The Network agent uses that toolgroup for escalation. The Network chatbot uses the configured backend and credentials to read incident counts.
+Network-only, Telco-only, and combined hubs each deploy one `mcp-noc-servicenow` endpoint and register `mcp::noc-servicenow` once with LlamaStack. The Network agent and RAN remediation service use that toolgroup for escalation. The Network chatbot uses the configured backend and credentials to read incident counts.
 
 ### Use the mock
 
@@ -129,7 +129,7 @@ Run `make telco-integration-tests NAMESPACE=hub-demo ENABLE_SERVICENOW_MOCK=true
 
 ### Connect a real instance
 
-Set `ENABLE_SERVICENOW_MOCK=false` and `SERVICENOW_INSTANCE_URL=https://your-instance.service-now.com` in `.env`, then load it and run `make helm-install` with your profile and deployment settings. Direct Helm takes the same URL as `global.servicenow.url`. The Network agent uses this URL for incident links by default. Keep `network.agentService.servicenowInstanceUrl` if your users open tickets at a separate browser URL.
+Set `ENABLE_SERVICENOW_MOCK=false` and `SERVICENOW_INSTANCE_URL=https://your-instance.service-now.com` in `.env`, then load it and run `make helm-install` with your profile and deployment settings. Direct Helm takes the same URL as `global.servicenow.url`. The Network agent and RAN remediation service use this URL for incident links by default. If operators open tickets at a separate browser URL, set `network.agentService.servicenowInstanceUrl` or `telco.ranRemediationService.env.servicenowInstanceUrl` for the relevant profile.
 
 Choose one credential configuration. The Helm keys in the table go under `global.servicenow.credentials`.
 

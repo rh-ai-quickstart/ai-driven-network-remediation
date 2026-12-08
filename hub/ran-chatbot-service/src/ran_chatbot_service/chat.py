@@ -8,7 +8,7 @@ import re
 import httpx
 
 from .config import MODEL_API_URL, MODEL_MAX_TOKENS, MODEL_NAME
-from .models import EnrichedAnomaly, ModelSource
+from .models import EnrichedAnomaly, ModelSource, get_remediation_status, get_servicenow_error
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +42,7 @@ def _format_anomalies(anomalies: list[EnrichedAnomaly]) -> str:
     if not anomalies:
         return "No recent RAN anomalies detected."
     lines = []
-    for a in anomalies[-_MAX_ITEMS_IN_PROMPT:]:
+    for a in anomalies:
         ml_advice = f"Mantis RCA classification: {_ml_explanation(a)}.\n    "
         lines.append(
             f"  - Incident {a.incident_id} (zone={a.zone}, app={a.application}) "
@@ -54,21 +54,30 @@ def _format_anomalies(anomalies: list[EnrichedAnomaly]) -> str:
     return "\n".join(lines)
 
 
-def _remediation_status(record: dict) -> str:
-    """ "successful"/"failed" reflect a completed remediation attempt: audit records
-    are only published by ran-remediation-service's audit_node after remediate_node
-    has already polled the AAP job to a terminal state (or given up), so `success`
-    is always a definite bool in practice — never a "pending"/"in-progress" record.
+def _describe_escalation(record: dict) -> str:
+    reason = record.get("escalation_reason")
+    ticket = record.get("servicenow_ticket")
+    details = ["escalated for human follow-up"]
+    if reason:
+        details.append(f"reason: {reason.replace('_', ' ')}")
+    if ticket:
+        details.append(f"ServiceNow ticket {ticket}")
+    else:
+        error = get_servicenow_error(record)
+        details.append(f"ServiceNow ticket unavailable: {error}" if error else "ServiceNow ticket unavailable")
+    return " · ".join(details)
 
-    Still, RemediationConsumer doesn't schema-validate these dicts (unlike
-    EnrichedAnomaly), so a malformed or older-schema message could be missing the
-    `success` key entirely. Treat that as "pending" (unknown) rather than silently
-    reporting a fix as "failed" when we don't actually know its outcome.
-    """
-    success = record.get("success")
-    if success is None:
-        return "pending"
-    return "successful" if success else "failed"
+
+def _describe_automation(record: dict) -> str:
+    details = (
+        f"template={record.get('template_name') or 'n/a'}, job_id={record.get('job_id') or 'n/a'}, "
+        f"job_status={record.get('job_status') or 'n/a'}, timed_out={record.get('timed_out', False)}"
+    )
+    if stage := record.get("failure_stage"):
+        details += f", failure_stage={stage}"
+    if reason := record.get("failure_reason"):
+        details += f", failure_reason={reason}"
+    return f"({details})\n    Output: {record.get('output_summary') or 'n/a'}"
 
 
 def _format_remediations(remediations: list[dict]) -> str:
@@ -76,15 +85,24 @@ def _format_remediations(remediations: list[dict]) -> str:
     if not remediations:
         return "No recent remediation results."
     lines = []
-    for r in remediations[-_MAX_ITEMS_IN_PROMPT:]:
-        status = _remediation_status(r)
-        lines.append(
-            f"  - Incident {r.get('incident_id')}: {status} "
-            f"(template={r.get('template_name') or 'n/a'}, job_status={r.get('job_status') or 'n/a'}, "
-            f"timed_out={r.get('timed_out', False)})\n"
-            f"    Output: {r.get('output_summary') or 'n/a'}"
-        )
+    for r in remediations:
+        status = get_remediation_status(r)
+        incident = f"  - Incident {r.get('incident_id')}: "
+        if status == "escalated":
+            line = incident + _describe_escalation(r)
+            if r.get("job_id"):
+                line += f"\n    AAP attempt: {_describe_automation(r)}"
+        else:
+            line = f"{incident}{status} {_describe_automation(r)}"
+        lines.append(line)
     return "\n".join(lines)
+
+
+def _prompt_items[T](items: list[T], selected: T | None) -> list[T]:
+    recent = items[-_MAX_ITEMS_IN_PROMPT:]
+    if selected is not None and selected not in recent:
+        return [selected, *recent[-(_MAX_ITEMS_IN_PROMPT - 1):]]
+    return recent
 
 
 def build_chat_context(
@@ -92,12 +110,15 @@ def build_chat_context(
     anomalies: list[EnrichedAnomaly],
     remediations: list[dict],
     history: list[dict[str, str]],
+    *,
+    selected_anomaly: EnrichedAnomaly | None = None,
+    selected_remediation: dict | None = None,
 ) -> str:
     """Build a context-rich prompt for the LLM."""
     recent = history[-4:]
     convo = "\n".join(f"{item['role']}: {item['content']}" for item in recent) or "none"
-    anomalies_context = _format_anomalies(anomalies)
-    remediations_context = _format_remediations(remediations)
+    anomalies_context = _format_anomalies(_prompt_items(anomalies, selected_anomaly))
+    remediations_context = _format_remediations(_prompt_items(remediations, selected_remediation))
 
     return (
         "You are a telco RAN engineer assistant for an O-RAN anomaly detection and root cause "
@@ -108,8 +129,10 @@ def build_chat_context(
         "the AD confidence score, Mantis RCA prediction and its confidence, "
         "LLM explanation, and recommended fix (including "
         "which vendor documentation section it references).\n"
-        "When discussing remediation status, mention whether the fix succeeded, failed, or is "
-        "pending (outcome not yet known), the job status, and whether it timed out.\n"
+        "When discussing remediation status, state whether it completed, failed, was escalated, "
+        "or is pending (outcome not yet known). For escalated incidents, describe the handoff "
+        "for human follow-up and report the reason and ServiceNow ticket availability. "
+        "For automation attempts, report the job status and whether it timed out.\n"
         "Treat the Mantis RCA prediction as fixed. Use your text to explain the "
         "evidence and fix; do not choose a different category or remediation job. "
         "When the explanation or fix is unavailable, say so without inventing replacement text.\n"
@@ -155,34 +178,41 @@ async def call_model(prompt: str, client: httpx.AsyncClient) -> tuple[str, str]:
 def format_chat_reply(
     user_message: str,
     raw_reply: str,
-    anomalies: list[EnrichedAnomaly],
+    selected: EnrichedAnomaly | None,
+    *,
+    anomaly_count: int,
+    remediation: dict | None = None,
 ) -> str:
     """Format LLM output into a structured reply, or generate a deterministic fallback."""
     category_tag = ""
-    if not anomalies:
+    if selected is None:
         anomaly_line = "- No RAN anomalies currently detected."
         root_cause = "n/a"
         recommended_fix = "n/a"
         ml_prediction = "- n/a"
     else:
-        latest = select_anomaly(user_message, anomalies)
-        assert latest is not None
-        category_tag = f"[{latest.root_cause_category}] "
+        category_tag = f"[{selected.root_cause_category}] "
         anomaly_line = (
-            f"- Latest anomaly: Incident {latest.incident_id} "
-            f"(zone={latest.zone}, app={latest.application}) "
-            f"[AD confidence: {latest.ad_confidence:.2f}]"
+            f"- Latest anomaly: Incident {selected.incident_id} "
+            f"(zone={selected.zone}, app={selected.application}) "
+            f"[AD confidence: {selected.ad_confidence:.2f}]"
         )
-        root_cause = latest.root_cause or "unavailable"
-        recommended_fix = latest.recommended_fix or "unavailable"
-        ml_prediction = f"- {_ml_explanation(latest)}"
+        root_cause = selected.root_cause or "unavailable"
+        recommended_fix = selected.recommended_fix or "unavailable"
+        ml_prediction = f"- {_ml_explanation(selected)}"
 
-    model_insight = raw_reply.strip() if not anomalies or (latest.root_cause and latest.recommended_fix) else "unavailable"
+    model_insight = raw_reply.strip()
+    if selected is not None and (not selected.root_cause or not selected.recommended_fix):
+        model_insight = "unavailable"
+    escalation_line = ""
+    if remediation and get_remediation_status(remediation) == "escalated":
+        escalation_line = f"- Remediation: {_describe_escalation(remediation)}\n"
 
     return (
         category_tag + "Summary:\n"
-        f"- Anomalies detected: {len(anomalies)}\n"
+        f"- Anomalies detected: {anomaly_count}\n"
         f"{anomaly_line}\n"
+        f"{escalation_line}"
         f"- Request: {user_message}\n\n"
         "Mantis RCA Prediction:\n"
         f"{ml_prediction}\n\n"

@@ -1,40 +1,20 @@
 """Exercise the shared ServiceNow toolgroup via LlamaStack."""
 
 import json
-import os
 from uuid import uuid4
 
-import httpx
 import pytest
-
-from tests.conftest import _wait_for_health
 
 
 @pytest.fixture
-def mock_incident():
-    url = os.environ.get("SERVICENOW_MOCK_URL")
-    if not url:
-        pytest.skip("Set SERVICENOW_MOCK_URL to run against the deployed mock")
-
-    _wait_for_health(url, "/healthz", "servicenow-mock")
-    api_key = os.environ.get("SERVICENOW_MOCK_API_KEY")
-    headers = {"x-sn-apikey": api_key} if api_key else {}
-    auth = (
-        None
-        if api_key
-        else (
-            os.environ.get("SERVICENOW_MOCK_USERNAME", "admin"),
-            os.environ.get("SERVICENOW_MOCK_PASSWORD", "admin"),
-        )
+def mock_incident(servicenow_mock_client):
+    assert "incidents_count" in servicenow_mock_client.get("/healthz").json()
+    response = servicenow_mock_client.post(
+        "/api/now/table/incident",
+        json={"short_description": f"Telco ServiceNow smoke test {uuid4()}"},
     )
-    with httpx.Client(base_url=url, auth=auth, headers=headers) as mock:
-        assert "incidents_count" in mock.get("/healthz").json()
-        response = mock.post(
-            "/api/now/table/incident",
-            json={"short_description": f"Telco ServiceNow smoke test {uuid4()}"},
-        )
-        response.raise_for_status()
-        return response.json()["result"]
+    response.raise_for_status()
+    return response.json()["result"]
 
 
 def test_telco_hub_can_read_a_servicenow_incident(mock_incident, llamastack_client):

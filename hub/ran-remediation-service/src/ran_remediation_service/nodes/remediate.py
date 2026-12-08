@@ -118,14 +118,20 @@ def _failure(
     timestamp: str | None = None,
     timed_out: bool = False,
 ) -> dict:
+    lines = error.strip().splitlines()
+    failure_reason = next(iter(lines), "")
+    if failure_reason == "Traceback (most recent call last):" and len(lines) > 1:
+        failure_reason = lines[-1].strip()
+
     return {
         "job_id": job_id,
         "job_status": "timed_out" if timed_out else job_status,
         "success": False,
         "timed_out": timed_out,
+        "escalation_reason": "remediation_failed" if job_id else None,
         "output_summary": error[:1000],
         "failure_stage": stage,
-        "failure_reason": (error.splitlines()[0].strip() or "AAP returned no failure detail")[:200],
+        "failure_reason": (failure_reason or "AAP returned no failure detail")[:200],
         "timestamp": timestamp or now_iso(),
         "total_duration_ms": float(elapsed) * 1000,
     }

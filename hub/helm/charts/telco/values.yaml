@@ -139,8 +139,11 @@ ranRemediationService:
     # Existing Secret in the release namespace with a token key.
     existingSecret: ""
   env:
+    llamastackHost: "llamastack-service"
+    llamastackPort: "8321"
     # Same controller as Network; Make overrides this when ENABLE_AAP_MOCK=true.
     aapUrl: "http://aap.aap.svc"
+    rcaConfidenceThreshold: "0.80"
     kafkaBootstrap: "kafka:9092"
     kafkaEnrichedTopic: "ran-anomalies-enriched"
     kafkaRemediationTopic: "ran-remediation-results"
@@ -148,6 +151,9 @@ ranRemediationService:
     kafkaConsumerEnabled: "true"
     # slackEnabled: false  # Omit to inherit global.slack.enabled.
     slackChannel: "#ran-alerts"
+    # Browser URL for ticket links when it differs from global.servicenow.url.
+    servicenowInstanceUrl: ""
+    servicenowAssignmentGroup: "NOC-Team"
     pollIntervalSeconds: "5"
     jobTimeoutSeconds: "120"
     recentResultsLimit: "100"

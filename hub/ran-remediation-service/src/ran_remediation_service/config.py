@@ -21,6 +21,17 @@ AAP_URL = os.getenv("AAP_URL", "http://aap-mock:8080")
 AAP_API_PREFIX = os.getenv("AAP_API_PREFIX", "/api/controller/v2")
 AAP_TOKEN = os.getenv("AAP_TOKEN", "")
 
+# Minimum RCA confidence required for automated remediation.
+RCA_CONFIDENCE_THRESHOLD = float(os.getenv("RCA_CONFIDENCE_THRESHOLD", "0.80"))
+if not 0.0 <= RCA_CONFIDENCE_THRESHOLD <= 1.0:
+    raise ValueError("RCA_CONFIDENCE_THRESHOLD must be between 0 and 1")
+
+# Shared ServiceNow MCP toolgroup, reached through LlamaStack.
+LLAMASTACK_HOST = os.getenv("LLAMASTACK_HOST", "llamastack-service")
+LLAMASTACK_PORT = os.getenv("LLAMASTACK_PORT", "8321")
+SERVICENOW_ASSIGNMENT_GROUP = os.getenv("SERVICENOW_ASSIGNMENT_GROUP", "NOC-Team")
+SERVICENOW_INSTANCE_URL = os.getenv("SERVICENOW_INSTANCE_URL", "").strip().rstrip("/")
+
 # Kafka
 KAFKA_BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP", "kafka:9092")
 KAFKA_ENRICHED_TOPIC = os.getenv("KAFKA_ENRICHED_TOPIC", "ran-anomalies-enriched")
