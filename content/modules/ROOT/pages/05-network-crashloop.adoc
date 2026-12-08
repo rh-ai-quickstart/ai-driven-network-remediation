@@ -1,21 +1,22 @@
-= Module 2: Follow the Network happy path
+= Module 1: Follow the Network happy path
 :toc: macro
 :toclevels: 1
 include::partial$seat-namespaces.adoc[]
 
-You are the on-call engineer reviewing a proposed response to a stalled nginx worker. Follow one incident from its demo alert to an Ansible Automation Platform (AAP) job. The intended happy path selects an existing restart playbook and restarts the lab's nginx deployment.
+You're on call for an nginx web server running as the `edge-nginx` deployment at your edge site. Follow a sample alert through diagnosis, an Ansible Automation Platform (AAP) restart job, and verification in OpenShift.
 
 Estimated time: 15 minutes.
 
 == Learning objectives
 
-* Correlate a demo alert, workflow execution, and dashboard outcome.
-* Explain how Kubernetes observations and retrieved runbooks inform LLM analysis.
-* Distinguish a guarded automation decision from proof of workload recovery.
+* Trace the alert from the incident card to the agent's playbook decision.
+* Verify the AAP restart and check that the new nginx pods are ready.
 
 == Network workflow
 
-Confidence and playbook-match checks guide the response decision:
+When an alert arrives, the Network agent checks the affected workload in OpenShift and looks up relevant runbooks. If those findings point to a clear fix and an existing playbook fits, the agent runs it through AAP. If the fix needs a new playbook, the agent asks Red Hat Ansible Lightspeed to generate one, then validates it before running it through AAP.
+
+If the agent can't identify a safe fix or the automation fails, it opens a mock ServiceNow ticket for an operator to investigate. The Network dashboard shows the outcome and any job or ticket ID.
 
 [mermaid,width=100%]
 ....
@@ -36,87 +37,55 @@ flowchart TB
   audit --> dashboard["Show outcome in<br/>Network dashboard"]
 ....
 
-Generated playbooks are stored in Gitea and synchronized with the AAP project before execution.
-ServiceNow tickets use the lab's mock integration.
-
-== Conventions for the Network exercises
-
-* Demo buttons publish controlled alerts; they do not create the reported pod failure. AAP jobs make real changes to the lab workloads.
-* Use your own incident ID and input topic/offset to follow each run. The audit offset belongs to the output topic and can differ.
-* Examples are shortened. IDs, model decisions, and outcomes can vary; record the actual result and any unavailable evidence.
-* Trigger each scenario once and wait for its outcome before starting another. If no card appears, revisit xref:03-environment.adoc[application readiness].
-
 == Exercise 1: Trigger and identify an incident
 
-The alert describes a stalled nginx worker. The intended response uses `restart-nginx` to roll out `edge-nginx`.
-
-. Open the *Network dashboard* and locate *Demo Mode*.
-. Click *Trigger CrashLoop Demo* once. Record the returned *Incident ID*, *Topic*, *Offset*, *Target*, and *Event* before triggering another scenario.
+. In the *Network dashboard*, find *Demo Mode* and click *Trigger CrashLoop Demo* once. This demo  simulates an alert that the nginx server stopped responding and its pod keeps restarting.
+. Record the *Incident ID*, *Topic*, and *Offset* from the trigger result. You'll use them to find this run on the dashboard and in the logs.
 +
 .Example CrashLoop trigger result.
 image::network-crashloop-trigger.png[CrashLoop demo trigger result with incident ID topic offset target and event,link=self,window=blank]
 +
-. Read the event and note the reported condition and proposed restart.
-. In *Incident Timeline*, click *Expand*. Wait for the card with your incident ID. Record its stage, summary, *AAP Job*, and *SNOW* values. Processing and dashboard refresh are asynchronous.
-
-.Example completed CrashLoop incident. Its AAP job ID identifies the execution to inspect.
+. Expand *Incident Timeline* and wait for the card with your incident ID. The expected status is *Auto-Remediated*. Record the *AAP Job* ID for Exercise 2 if one is shown. If the status differs, note it and any mock ServiceNow ticket under *SNOW*.
++
+On the expected path, the agent diagnoses the nginx failure and runs `restart-nginx` through AAP. The playbook replaces the nginx pods and waits for them to become ready.
++
+.Example auto-remediated CrashLoop incident with an AAP job ID.
 image::network-crashloop-timeline.png[CrashLoop incident timeline showing incident ID status and AAP job ID,link=self,window=blank]
-
-[IMPORTANT]
-====
-The timeline shows completed audit records, rather than a live sequence of every workflow node.
-====
 
 === Verify
 
-* The trigger result identifies the scenario and Kafka offset.
-* A matching incident card appears, or you have recorded that it is still missing and investigated the dependency health.
-* You have captured the actual outcome, including any escalation.
+The trigger result and completed card show the same incident ID. If the card is missing, see <<_troubleshooting>>.
 
-== Exercise 2: Follow the decision and restart
+== Exercise 2: Trace the restart and verify the result
 
-. Open the *OpenShift Console*. In the application namespace identified in your lab details, open *Workloads → Pods*, select the `agent-service` pod, and open *Logs*.
-. Find the workflow invocation with the topic and offset you recorded. Locate the completion message containing your incident ID. Inspect the investigation entries between them. Log detail depends on the deployed log level; record missing details as unavailable.
+. In the OpenShift console, open the `hub-agent-service` pod logs in `{app_namespace}`. See xref:02-details.adoc#agent-logs[Check agent logs] for the console path.
+. Find `Workflow completed` with your incident ID, then look back to `Kafka alert received` with the topic and offset you recorded. Read the entries between them to see what the agent checked and what it decided.
 +
-In the example below, the agent requested pod logs, deployment information, and a pod specification through MCP tools. The investigation summary reports that pod logs were available; `RAG retrieval node invoked` shows that retrieval started, but does not by itself show what it returned.
+In this shortened example, the agent reads pod and deployment information, diagnoses a temporary nginx failure, and matches it to `restart-nginx`. AAP then reports the job as successful.
 +
 [source,text]
 ----
 Kafka alert received topic=system-alerts partition=0 offset=22
-Investigate node invoked
 MCP tool invoke: get_pod_logs ...
 MCP tool invoke: get_deployment ...
-MCP tool invoke: get_pod_spec ...
-Investigate finished: events=0 errors=0 log_results=0 has_pod_logs=True
 RAG retrieval node invoked
-----
-+
-. Continue to the analysis, decision, and job entries. In this example, the assessment describes a transient failure, the guard accepts `restart-nginx`, and job 80 completes. Compare those entries with your own incident.
-+
-[source,text]
-----
 Root cause analysis: {"failure_type":"CrashLoopBackOff",
   "summary":"nginx pod crash looping due to transient failure", ...}
 Playbook guard verdict for restart-nginx: MATCH
-MCP tool launch_job succeeded, response={'success': True, 'job_id': 80, ... 'status': 'pending', ...}
 MCP tool get_job_status succeeded, response={'success': True, 'job_id': 80, 'status': 'successful', ...}
-Audit record published incident_id=928ab50e-c6c7-4490-95e8-36b5f3098fbd decision=remediate topic=incident-audit offset=22
+Workflow completed for Kafka alert offset=22 incident_id=928ab50e-c6c7-4490-95e8-36b5f3098fbd
 ----
 +
-The audit record links the decision to the incident card.
-+
-. Return to the matching timeline card. Compare its summary and artifacts with the available logs. If a job ran, record its ID and result. A successful path can display *Auto-Remediated* or *Remediated*, depending on whether a ticket was also recorded.
-. If a job ran, find its ID in the *AAP console* and inspect its template, target variables, status, and output. For a restart, confirm that it targets `edge-nginx` in `{edge_namespace}`. If no job ran, record the outcome and continue to the next module.
-. After a restart job, open *Workloads → Deployments → edge-nginx* in `{edge_namespace}`. Compare its rollout and pod readiness with the job output.
+. If you recorded an *AAP Job* ID, open *Automation Execution → Jobs* in the Showroom *AAP* tab. Find the job and check its status and restart task output. If the incident had no job ID, record the agent's decision and continue to the next module.
+. After a successful restart, open *Workloads → Deployments → edge-nginx* in `{edge_namespace}`. Check that the pods created around the time of the job are ready.
 
 === Verify
 
-* You can connect the incident ID and offset to an audit outcome.
-* You can explain why a template match is checked before execution.
-* For a successful restart, the matching AAP job completes and the target deployment has a new rollout with ready pods.
+You can explain why the agent chose the restart and point to the ready replacement pods. If the run took another path, use the logs to explain the outcome you recorded.
 
 === Troubleshooting
 
-If no card appears, check Kafka and agent health using xref:03-environment.adoc[application readiness]. If the guard rejects the restart, inspect the outcome and ticket instead of assuming the system is broken. For a failed AAP job, inspect its task output and record the job ID and error.
+* If the card is missing, check *MCP Kafka* in the dashboard's *Integration Status Matrix*. Search the agent logs for the alert's topic and offset.
+* If the incident escalated, check the decision in the agent logs and record any *SNOW* ticket. If the AAP job failed, check its task output for the error.
 
-Continue to xref:06-network-oom.adoc[compare OOM remediation and Lightspeed playbook generation].
+Continue to xref:06-network-lightspeed.adoc[generate a playbook with Lightspeed].
