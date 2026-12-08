@@ -1,3 +1,4 @@
+{{- include "adnr.expandUsers" . -}}
 {{- if not .Values.existingMaaSSecret }}
 {{- range .Values.multi_user.users }}
 ---

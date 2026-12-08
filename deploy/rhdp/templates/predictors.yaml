@@ -1,3 +1,4 @@
+{{- include "adnr.expandUsers" . -}}
 {{- range .Values.multi_user.users }}
 {{- $hub := printf "adnr-%s-%s" $.Values.guid .username }}
 {{- range $name, $task := dict "ran-ml-service" "detect" "ran-rca-ml-service" "classify" }}

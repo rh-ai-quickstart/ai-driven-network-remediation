@@ -1,3 +1,4 @@
+{{- include "adnr.expandUsers" . -}}
 {{- $qsRepo := .Values.quickstart.repoURL | default .Values.gitops.repoURL }}
 {{- range .Values.multi_user.users }}
 {{- $hub := printf "adnr-%s-%s" $.Values.guid .username }}
