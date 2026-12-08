@@ -476,16 +476,24 @@ def test_chat_reports_unavailable_explanation_when_model_is_down(mock_model, cli
     assert "Recommended Fix:\n- unavailable" in reply
 
 
+@pytest.mark.parametrize("status", ["completed", "failed", "escalated"])
 @patch("ran_chatbot_service.call_model", new_callable=AsyncMock)
-def test_chat_model_sees_requested_escalation_after_newer_results(
-    mock_model, client, sample_anomaly, sample_remediation, sample_escalation
+def test_chat_model_sees_requested_incident_after_newer_results(
+    mock_model, client, sample_anomaly, sample_remediation, status
 ):
-    mock_model.return_value = ("Human follow-up is required.", "live")
-    client.app.state.recent_anomalies.extend([
-        sample_anomaly,
-        sample_anomaly.model_copy(update={"incident_id": "newer-001"}),
-    ])
-    client.app.state.recent_remediations.append(sample_escalation)
+    mock_model.return_value = ("Here is the incident status.", "live")
+    client.app.state.recent_anomalies.append(sample_anomaly)
+    client.app.state.recent_anomalies.extend(
+        sample_anomaly.model_copy(update={"incident_id": f"newer-{index:03d}"}) for index in range(1, 6)
+    )
+    remediation = {
+        **sample_remediation,
+        "success": status == "completed",
+        "job_status": "successful" if status == "completed" else "failed",
+    }
+    if status == "escalated":
+        remediation.update(escalation_reason="remediation_failed", servicenow_ticket="INC0012345")
+    client.app.state.recent_remediations.append(remediation)
     client.app.state.recent_remediations.extend(
         {**sample_remediation, "incident_id": f"newer-{index:03d}"} for index in range(1, 6)
     )
@@ -493,7 +501,10 @@ def test_chat_model_sees_requested_escalation_after_newer_results(
     response = client.post("/api/chat", json={"message": "Was test-001 fixed?"})
     assert response.status_code == 200
     prompt = mock_model.await_args.args[0]
-    assert "Incident test-001: escalated for human follow-up" in prompt
+    assert "Incident test-001 (zone=A, app=Twitch)" in prompt
+    assert f"Incident test-001: {status}" in prompt
+    assert "Incident newer-005 (zone=A, app=Twitch)" in prompt
+    assert "Incident newer-001 (" not in prompt
     assert "Incident newer-005: completed" in prompt
     assert "Incident newer-001: completed" not in prompt
     assert "Incident test-001" in response.json()["reply"]

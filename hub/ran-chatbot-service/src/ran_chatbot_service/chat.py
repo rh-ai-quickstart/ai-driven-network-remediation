@@ -42,7 +42,7 @@ def _format_anomalies(anomalies: list[EnrichedAnomaly]) -> str:
     if not anomalies:
         return "No recent RAN anomalies detected."
     lines = []
-    for a in anomalies[-_MAX_ITEMS_IN_PROMPT:]:
+    for a in anomalies:
         ml_advice = f"Mantis RCA classification: {_ml_explanation(a)}.\n    "
         lines.append(
             f"  - Incident {a.incident_id} (zone={a.zone}, app={a.application}) "
@@ -68,6 +68,18 @@ def _describe_escalation(record: dict) -> str:
     return " · ".join(details)
 
 
+def _describe_automation(record: dict) -> str:
+    details = (
+        f"template={record.get('template_name') or 'n/a'}, job_id={record.get('job_id') or 'n/a'}, "
+        f"job_status={record.get('job_status') or 'n/a'}, timed_out={record.get('timed_out', False)}"
+    )
+    if stage := record.get("failure_stage"):
+        details += f", failure_stage={stage}"
+    if reason := record.get("failure_reason"):
+        details += f", failure_reason={reason}"
+    return f"({details})\n    Output: {record.get('output_summary') or 'n/a'}"
+
+
 def _format_remediations(remediations: list[dict]) -> str:
     """Format recent remediation results for LLM context."""
     if not remediations:
@@ -75,16 +87,22 @@ def _format_remediations(remediations: list[dict]) -> str:
     lines = []
     for r in remediations:
         status = get_remediation_status(r)
+        incident = f"  - Incident {r.get('incident_id')}: "
         if status == "escalated":
-            lines.append(f"  - Incident {r.get('incident_id')}: {_describe_escalation(r)}")
-            continue
-        lines.append(
-            f"  - Incident {r.get('incident_id')}: {status} "
-            f"(template={r.get('template_name') or 'n/a'}, job_status={r.get('job_status') or 'n/a'}, "
-            f"timed_out={r.get('timed_out', False)})\n"
-            f"    Output: {r.get('output_summary') or 'n/a'}"
-        )
+            line = incident + _describe_escalation(r)
+            if r.get("job_id"):
+                line += f"\n    AAP attempt: {_describe_automation(r)}"
+        else:
+            line = f"{incident}{status} {_describe_automation(r)}"
+        lines.append(line)
     return "\n".join(lines)
+
+
+def _prompt_items[T](items: list[T], selected: T | None) -> list[T]:
+    recent = items[-_MAX_ITEMS_IN_PROMPT:]
+    if selected is not None and selected not in recent:
+        return [selected, *recent[-(_MAX_ITEMS_IN_PROMPT - 1):]]
+    return recent
 
 
 def build_chat_context(
@@ -93,20 +111,14 @@ def build_chat_context(
     remediations: list[dict],
     history: list[dict[str, str]],
     *,
+    selected_anomaly: EnrichedAnomaly | None = None,
     selected_remediation: dict | None = None,
 ) -> str:
     """Build a context-rich prompt for the LLM."""
     recent = history[-4:]
     convo = "\n".join(f"{item['role']}: {item['content']}" for item in recent) or "none"
-    anomalies_context = _format_anomalies(anomalies)
-    recent_remediations = remediations[-_MAX_ITEMS_IN_PROMPT:]
-    if (
-        selected_remediation is not None
-        and get_remediation_status(selected_remediation) == "escalated"
-        and selected_remediation not in recent_remediations
-    ):
-        recent_remediations = [selected_remediation, *recent_remediations[1:]]
-    remediations_context = _format_remediations(recent_remediations)
+    anomalies_context = _format_anomalies(_prompt_items(anomalies, selected_anomaly))
+    remediations_context = _format_remediations(_prompt_items(remediations, selected_remediation))
 
     return (
         "You are a telco RAN engineer assistant for an O-RAN anomaly detection and root cause "

@@ -363,7 +363,9 @@ async def chat(req: ChatRequest, request: Request) -> dict:
             (r for r in reversed(remediations) if r.get("incident_id") == selected.incident_id),
             None,
         )
-    prompt = build_chat_context(msg, anomalies, remediations, history, selected_remediation=selected_remediation)
+    prompt = build_chat_context(
+        msg, anomalies, remediations, history, selected_anomaly=selected, selected_remediation=selected_remediation,
+    )
     raw_reply, model_source = await call_model(prompt, request.app.state.http_client)
 
     explanation_unavailable = selected is not None and (not selected.root_cause or not selected.recommended_fix)

@@ -22,6 +22,17 @@ jobs:
       - name: Generate TelecomTS fixtures
         run: make generate-fixtures
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Install RAN frontend dependencies
+        run: npm --prefix hub/ran-frontend ci
+
+      - name: Run RAN frontend tests
+        run: npm --prefix hub/ran-frontend test
+
       - name: Run unit tests
         run: make unit-tests
 

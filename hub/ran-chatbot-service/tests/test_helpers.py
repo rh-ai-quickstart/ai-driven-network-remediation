@@ -113,6 +113,34 @@ class TestBuildChatContext:
         if not sample_escalation["servicenow_ticket"]:
             assert "ServiceNow ticket unavailable: ServiceNow unavailable" in prompt
         assert "test-001: failed" not in prompt
+        assert "AAP attempt:" not in prompt
+
+    @pytest.mark.parametrize(
+        ("job_status", "timed_out", "stage", "reason"),
+        [
+            ("failed", False, "aap_job", "Job 42 finished with status failed"),
+            ("timed_out", True, "aap_timeout", "Job 42 timed out after 120s"),
+        ],
+    )
+    def test_escalation_includes_aap_attempt(self, sample_remediation, job_status, timed_out, stage, reason):
+        escalated = {
+            **sample_remediation,
+            "escalation_reason": "remediation_failed",
+            "success": False,
+            "servicenow_ticket": "INC0012345",
+            "job_status": job_status,
+            "timed_out": timed_out,
+            "failure_stage": stage,
+            "failure_reason": reason,
+            "output_summary": "AAP output summary",
+        }
+        prompt = build_chat_context("What happened to the playbook?", [], [escalated], [])
+        assert "test-001: escalated for human follow-up" in prompt
+        assert "ServiceNow ticket INC0012345" in prompt
+        assert "AAP attempt: (template=ran-antenna-tilt-adjust, job_id=42" in prompt
+        assert f"job_status={job_status}, timed_out={timed_out}" in prompt
+        assert f"failure_stage={stage}, failure_reason={reason}" in prompt
+        assert "Output: AAP output summary" in prompt
 
     def test_uses_the_five_most_recent_remediations(self, sample_remediation):
         remediations = [{**sample_remediation, "incident_id": f"inc-{i}"} for i in range(7)]
