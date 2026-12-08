@@ -1,3 +1,4 @@
+{{- include "adnr.expandUsers" . -}}
 {{- $model := printf "adnr-%s-lightspeed" .Values.guid }}
 apiVersion: v1
 kind: Secret
@@ -165,8 +166,12 @@ metadata:
   name: {{ $name }}
   namespace: {{ $ns }}
   annotations:
-    argocd.argoproj.io/hook: Sync
-    argocd.argoproj.io/sync-wave: {{ ternary "0" "2" $early | quote }}
+    # bootstrap (early) runs in the Sync phase to enable Lightspeed and issue
+    # the seat controller token. provision runs in PostSync so it executes
+    # AFTER the Gitea init-job (a Helm post-install/PostSync hook, weight 3)
+    # has written GITEA_TOKEN; weight 5 keeps it after that init-job.
+    argocd.argoproj.io/hook: {{ ternary "Sync" "PostSync" $early }}
+    argocd.argoproj.io/sync-wave: {{ ternary "0" "5" $early | quote }}
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
 spec:
   activeDeadlineSeconds: 1800

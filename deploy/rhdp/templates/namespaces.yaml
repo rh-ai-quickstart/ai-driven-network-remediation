@@ -1,3 +1,4 @@
+{{- include "adnr.expandUsers" . -}}
 {{- range .Values.multi_user.users }}
 {{- $user := .username }}
 {{- $hub := printf "adnr-%s-%s" $.Values.guid $user }}

@@ -1,3 +1,4 @@
+{{- include "adnr.expandUsers" . -}}
 {{- $qsRepo := .Values.quickstart.repoURL | default .Values.gitops.repoURL }}
 {{- $qsRev := .Values.quickstart.revision | default .Values.gitops.revision }}
 {{- range .Values.multi_user.users }}

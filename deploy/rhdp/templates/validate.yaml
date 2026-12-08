@@ -1,3 +1,4 @@
+{{- include "adnr.expandUsers" . -}}
 {{- if not .Values.bases.rhoai }}{{ fail "Select the OpenShift AI base workload." }}{{ end }}
 {{- if not .Values.bases.aap }}{{ fail "Select the Ansible Automation Platform base workload." }}{{ end }}
 {{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .Values.guid) }}{{ fail "A DNS-compatible FSC guid is required." }}{{ end }}
