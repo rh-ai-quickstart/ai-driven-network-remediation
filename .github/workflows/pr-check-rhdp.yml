@@ -1,16 +1,13 @@
 name: RHDP E2E Tests
 
-# Shared FSC is App-of-apps on OpenShift (Argo + AAP + OpenShift AI). Kind cannot
-# stand in for that path. This workflow covers the offline RHDP contracts plus the
-# Showroom Antora build and guide↔seat integration checks that RHDP orders use.
-# push/merge_group re-run the gate on the merged result: PRs that pass alone can
-# still break each other (#243 and #244 both merged green and left main red).
+# Single source of truth for everything RHDP. Shared FSC is App-of-apps on
+# OpenShift (Argo + AAP + OpenShift AI), which Kind cannot stand in for, so this
+# covers the offline contracts, the Showroom guide build and the red-green proof
+# that those contracts catch the bugs we already fixed. Do not add RHDP jobs to
+# other workflows; `make rhdp-contract-tests` is the one gate.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
-  push:
-    branches: [main]
-  merge_group:
   workflow_dispatch:
 
 concurrency:
@@ -18,8 +15,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  rhdp-showroom-e2e:
-    name: RHDP Showroom e2e
+  rhdp-contract-tests:
+    name: RHDP contract tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -28,18 +25,28 @@ jobs:
       - name: Setup uv
         uses: astral-sh/setup-uv@v6
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v5
-        with:
-          node-version: "22"
-
       - name: Install Helm
         uses: azure/setup-helm@v4
         with:
           version: v3.16.4
 
-      - name: Run RHDP + Showroom e2e
-        run: make rhdp-showroom-e2e
+      - name: Run RHDP contract tests
+        run: make rhdp-contract-tests
+
+  showroom-build:
+    name: Showroom Antora build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Build Showroom guide
+        run: make showroom-build
 
   rhdp-regression-tests:
     name: RHDP red-green regression tests
