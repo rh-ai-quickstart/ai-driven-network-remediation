@@ -24,6 +24,11 @@ global:
 llama-stack:
   managedByOperator: false
   fullnameOverride: llamastack-service
+  # The llamastack Deployment resolves apiToken: ${env.ADNR_MAAS_API_KEY} from
+  # its envFrom secretRef (llama-stack-env). Inject the seat MaaS key here so
+  # the chart's own Deployment/Service are self-consistent (no second source).
+  secrets:
+    ADNR_MAAS_API_KEY: {{ required "litemaas.apiKey is required for seat model access" .Values.litemaas.apiKey | quote }}
   models:
     adnr-llm:
       enabled: true

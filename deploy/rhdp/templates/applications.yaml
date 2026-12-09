@@ -22,24 +22,22 @@ spec:
     server: https://kubernetes.default.svc
     namespace: {{ ternary $edge $hub (has $name (list "edge" "cpu")) }}
   {{- if eq $name "hub" }}
-  sources:
-    - repoURL: {{ required "gitops.repoURL (or quickstart.repoURL) is required" $qsRepo | quote }}
-      path: hub/helm
-      targetRevision: {{ required "gitops.revision (or quickstart.revision) is required" $qsRev | quote }}
-      helm:
-        releaseName: hub
-        values: |
-          {{- tpl ($.Files.Get "files/hub-values.yaml") $seat | nindent 10 }}
-    # Argo CD uses the last source for the Deployment. The hub chart still
-    # owns the Service, run-config ConfigMap and PVC.
-    - repoURL: {{ required "FSC must supply gitops.repoURL" $.Values.gitops.repoURL | quote }}
-      path: {{ printf "%s/llama-stack" (trimSuffix "/" (required "FSC must supply gitops.path" $.Values.gitops.path)) | quote }}
-      targetRevision: {{ required "FSC must supply gitops.revision" $.Values.gitops.revision | quote }}
-      helm:
-        releaseName: hub
-        valuesObject:
-          modelURL: {{ $.Values.litemaas.apiUrl | quote }}
-          modelSecret: {{ $.Values.existingMaaSSecret | default "adnr-maas" | quote }}
+  # Single source: the hub/helm chart owns the whole hub stack, including the
+  # llama-stack subchart (managedByOperator: false) which renders the
+  # llamastack-service Deployment, Service, run-config ConfigMap and PVC with
+  # matching selectors. The seat MaaS key is injected via llama-stack.secrets
+  # in files/hub-values.yaml. A previous second source (deploy/rhdp/llama-stack)
+  # emitted a duplicate llamastack-service Deployment, which made Argo CD raise
+  # RepeatedResourceWarning and block the entire hub sync (gitea never created,
+  # so the init-job never ran and GITEA_TOKEN was never written).
+  source:
+    repoURL: {{ required "gitops.repoURL (or quickstart.repoURL) is required" $qsRepo | quote }}
+    path: hub/helm
+    targetRevision: {{ required "gitops.revision (or quickstart.revision) is required" $qsRev | quote }}
+    helm:
+      releaseName: hub
+      values: |
+        {{- tpl ($.Files.Get "files/hub-values.yaml") $seat | nindent 8 }}
   {{- else }}
   source:
     {{- if eq $name "mcp" }}
