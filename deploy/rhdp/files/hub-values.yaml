@@ -24,9 +24,12 @@ global:
 llama-stack:
   managedByOperator: false
   fullnameOverride: llamastack-service
-  # The llamastack Deployment resolves apiToken: ${env.ADNR_MAAS_API_KEY} from
-  # its envFrom secretRef (llama-stack-env). Inject the seat MaaS key here so
-  # the chart's own Deployment/Service are self-consistent (no second source).
+  # Pass the resolved seat MaaS key as apiToken (not ${env.ADNR_MAAS_API_KEY}).
+  # The chart's wait-for-models init-container word-splits the model URL list in
+  # bash, so a ${env.X} token raises "bad substitution" and the pod crashloops;
+  # the main container's run.yaml also only needs the literal bearer value. The
+  # key is still kept out of the chart source - it comes from the order's
+  # litemaas.apiKey - and seats are disposable lab namespaces.
   secrets:
     ADNR_MAAS_API_KEY: {{ required "litemaas.apiKey is required for seat model access" .Values.litemaas.apiKey | quote }}
   models:
@@ -35,7 +38,7 @@ llama-stack:
       tlsVerify: true
       url: {{ .Values.litemaas.apiUrl | quote }}
       id: {{ .Values.litemaas.model | quote }}
-      apiToken: "${env.ADNR_MAAS_API_KEY}"
+      apiToken: {{ required "litemaas.apiKey is required for seat model access" .Values.litemaas.apiKey | quote }}
   mcp-servers:
     noc-openshift: {uri: "http://mcp-noc-openshift:8000/mcp"}
     noc-aap: {uri: "http://mcp-noc-aap:8000/mcp"}
