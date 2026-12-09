@@ -128,6 +128,9 @@ def check_seat(objects, namespace, secret_name, temp, charts):
             "name": runtime, "key": "AAP_TOKEN", **({"optional": True} if deployment.startswith("hub-") else {})}}
     assert ("Deployment", namespace, "aap-mock") not in resources
     assert ("StatefulSet", namespace, "gitea") in resources
+    gitea_init = resources["Job", namespace, "gitea-init"]["metadata"]["annotations"]
+    assert {"post-install", "post-upgrade"} <= set(gitea_init["helm.sh/hook"].split(","))
+    assert gitea_init["helm.sh/hook-weight"] == "3"
     assert ("Secret", namespace, "noc-aap-secret") not in resources
     for component in ("edge-fast-path-runner", "edge-fast-path-watcher"):
         assert ("Deployment", namespace + "-edge", component) not in resources
@@ -262,9 +265,14 @@ def check_aap_order(objects, fixture, seats):
         assert viewer["rules"] == [{"apiGroups": [""], "resources": ["secrets"],
                                     "resourceNames": ["adnr-aap-console"], "verbs": ["get"]}]
         assert parent["RoleBinding", ns, "aap-console-viewer"]["subjects"][0]["name"] == username
-        assert parent["Job", "aap", ns + "-bootstrap"]["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"] == "0"
+        bootstrap = parent["Job", "aap", ns + "-bootstrap"]["metadata"]["annotations"]
+        assert bootstrap["argocd.argoproj.io/hook"] == "Sync"
+        assert bootstrap["argocd.argoproj.io/sync-wave"] == "0"
         job = parent["Job", ns, ns + "-provision"]
-        assert job["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"] == "2"
+        provision = job["metadata"]["annotations"]
+        # Gitea writes the token in a Helm post-install/post-upgrade hook at weight 3.
+        assert provision["argocd.argoproj.io/hook"] == "PostSync"
+        assert provision["argocd.argoproj.io/sync-wave"] == "5"
         assert job["spec"]["template"]["spec"]["automountServiceAccountToken"] is False
         assert "aap-admin-credentials" not in yaml.safe_dump([o for o in objects if o["metadata"].get("namespace") == ns])
 
@@ -275,7 +283,13 @@ def main(temp):
         os.environ[f"HELM_{key}_HOME"] = str(temp / key.lower())
     fixture_path = CHART / "pilot.example.yaml"
     fixture = yaml.safe_load(fixture_path.read_text())
-    one = render("field-content", CHART, NAMESPACE, fixture_path)
+    # The provided user1 takes precedence over the generated learner1.
+    explicit_order = {**fixture, "user": {**fixture["user"], "prefix": "learner"}}
+    explicit = render("field-content", CHART, NAMESPACE, write_values(temp / "explicit.yaml", explicit_order))
+    check_aap_order(explicit, explicit_order, ("user1",))
+    # Workshop orders can omit the entire multi_user block.
+    del fixture["multi_user"]
+    one = render("field-content", CHART, NAMESPACE, write_values(temp / "one-seat.yaml", fixture))
     for setting, message in [
         ("bases.aap=false", "Select the Ansible Automation Platform base workload"),
         ("litemaas.model=wrong-model", "llama-scout-17b"),
@@ -322,20 +336,26 @@ def main(temp):
     # Two-seat RHDP orders inject one LiteMaaS key; model-access copies it into
     # each seat's adnr-maas Secret when existingMaaSSecret is unset.
     fixture["user"]["count"] = 2
-    fixture["multi_user"]["users"].append({"username": "user2"})
     values = write_values(temp / "order.yaml", fixture)
     two = render("field-content", CHART, NAMESPACE, values)
-    for objects, seats, secret_name, owned_namespaces in [
-        (one, ("user1",), "adnr-maas", ["adnr-demo-user1"]),
-        (two, ("user1", "user2"), "adnr-maas", ["adnr-demo-user1", "adnr-demo-user2"]),
-    ]:
+    cases = [(one, ("user1",)), (two, ("user1", "user2"))]
+    for prefix, seats in [("learner", ("learner1", "learner2")), ("2", ("21", "22"))]:
+        fixture["user"]["prefix"] = prefix
+        values = write_values(temp / "prefixed.yaml", fixture)
+        cases.append((render("field-content", CHART, NAMESPACE, values), seats))
+    for objects, seats in cases:
         check_ai_bootstrap(objects)
         check_aap_order(objects, fixture, seats)
+        expected_owners = {f"adnr-demo-{user}{suffix}": user for user in seats for suffix in ("", "-edge")}
+        assert {o["metadata"]["name"] for o in objects if o["kind"] == "Namespace"} == set(expected_owners)
+        learner_bindings = {o["metadata"]["namespace"]: [s["name"] for s in o["subjects"]]
+                            for o in objects if o["kind"] == "RoleBinding" and o["metadata"]["name"] == "learner-view"}
+        assert learner_bindings == {ns: [user] for ns, user in expected_owners.items()}
         assert [o["metadata"]["namespace"] for o in objects
-                if o["kind"] == "Secret" and o["metadata"]["name"] == "adnr-maas"] == owned_namespaces
+                if o["kind"] == "Secret" and o["metadata"]["name"] == "adnr-maas"] == [f"adnr-demo-{user}" for user in seats]
         for username in seats:
             ns = f"adnr-demo-{username}"
-            count = check_seat(objects, ns, secret_name, temp, charts)
+            count = check_seat(objects, ns, "adnr-maas", temp, charts)
             print(f"{ns}: {count} child resources")
     print("Single-seat and two-seat Shared FSC renders passed against the local hub/edge charts.")
 

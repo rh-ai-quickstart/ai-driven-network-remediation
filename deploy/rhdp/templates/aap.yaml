@@ -92,7 +92,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata: {name: aap-console-viewer, namespace: {{ $seat }}}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: aap-console-viewer}
-subjects: [{kind: User, apiGroup: rbac.authorization.k8s.io, name: {{ $user.username }}}]
+subjects: [{kind: User, apiGroup: rbac.authorization.k8s.io, name: {{ $user.username | quote }}}]
 {{- range $ns := list "aap" $seat }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1

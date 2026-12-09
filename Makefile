@@ -1134,7 +1134,7 @@ rhdp-contract-tests:
 	helm lint deploy/rhdp -f deploy/rhdp/ci/lint-values.yaml
 	python3 deploy/test-enable-ai.py -q
 	python3 deploy/test-aap.py -q
-	@if command -v uv >/dev/null 2>&1; then \
+	@set -e; if command -v uv >/dev/null 2>&1; then \
 		uv run --script deploy/test-playbooks.py -q; \
 		uv run --script deploy/verify-rhdp.py; \
 		uv run --script deploy/test-showroom.py -q; \
