@@ -1,7 +1,18 @@
 # /// script
 # dependencies = ["PyYAML==6.0.3"]
 # ///
-"""Render the Shared RHDP FSC parent and its child charts without a cluster."""
+"""Render the Shared RHDP FSC parent and its child charts without a cluster.
+
+Where each fixed bug is locked in (all run by `make rhdp-contract-tests`):
+  #242 seats from user.count      -> the 1/2/prefixed cases and check_seat_matrix below
+  #242 provision as PostSync      -> check_aap_order, rhdp_invariants.hook_needs
+  #243 custom seat prefixes       -> the learner / "2" / explicit-user1 cases, matrix rejections
+  #244 duplicate llamastack       -> single-source assertion and cross-Application duplicate
+                                     check in check_seat, rhdp_invariants.unique_resources
+  #244 apiToken bad substitution  -> check_model_probe runs the real wait-for-models script
+  MaaS key reuse across seats     -> one adnr-maas Secret per seat in main()
+  seat-scoped AAP execution env   -> deploy/test-aap.py
+"""
 from base64 import b64decode
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
@@ -9,15 +20,23 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from threading import Thread
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rhdp_invariants as inv
+
 ROOT = Path(__file__).resolve().parents[1]
 CHART = ROOT / "deploy/rhdp"
 NAMESPACE = "openshift-gitops"
+# Child objects Argo CD tracks per seat. 75 today; growth multiplies across every seat
+# (the 5-seat order already OOMKilled a 2Gi application-controller), so raising this
+# must be a conscious, reviewed change.
+SEAT_OBJECT_BUDGET = 80
 
 
 def run(*args, cwd=None):
@@ -32,6 +51,23 @@ def render(name, chart, namespace, values):
 def write_values(path, values):
     path.write_text(yaml.safe_dump(values))
     return path
+
+
+def schema_check(objects, temp, label):
+    """Validate rendered objects against the Kubernetes OpenAPI schemas with kubeconform.
+
+    CRDs without a published schema (Argo CD, KServe, Routes) are skipped, everything
+    core is strict. CI sets RHDP_REQUIRE_KUBECONFORM=1 so a missing binary is an error.
+    """
+    if not shutil.which("kubeconform"):
+        assert not os.environ.get("RHDP_REQUIRE_KUBECONFORM"), "kubeconform is required but not installed"
+        print(f"SKIP kubeconform ({label}): binary not installed")
+        return
+    dump = temp / f"{label}-schema.yaml"
+    dump.write_text(yaml.safe_dump_all(objects))
+    result = subprocess.run(["kubeconform", "-strict", "-ignore-missing-schemas", "-summary", str(dump)],
+                            capture_output=True, text=True)
+    assert result.returncode == 0, f"kubeconform ({label}): {result.stdout}{result.stderr}"
 
 
 def check_seat_access(objects, hub, resources):
@@ -101,6 +137,7 @@ def check_seat(objects, namespace, secret_name, temp, charts, api_key):
             # The same object from two Applications of one seat is also fatal.
             assert key not in resources, ("duplicate across Applications", key)
             seen.add(key)
+            obj["metadata"].setdefault("namespace", dest)
             resources[key] = obj
         if name == "hub" and not getattr(check_seat, "probed", False):
             check_seat.probed = True  # one probe is enough; each retry waits 10s
@@ -108,6 +145,13 @@ def check_seat(objects, namespace, secret_name, temp, charts, api_key):
             [probe] = llama_pod["spec"]["template"]["spec"]["initContainers"]
             check_model_probe(probe["command"], api_key)
 
+    # Generic contract shared with the Kind tier: no cluster needed. The parent chart
+    # owns some objects the children consume (ServiceAccounts, adnr-maas), so check
+    # the parent render and this seat's children together.
+    seat = [o for o in objects if o["metadata"].get("namespace") in (namespace, namespace + "-edge")]
+    inv.check_seat_objects(seat + list(resources.values()))
+    inv.hook_needs(objects + list(resources.values()), "-provision", "gitea-init")
+    schema_check(list(resources.values()), temp, namespace + "-children")
     for mcp in ["openshift", "kafka", "aap", "servicenow"]:
         for kind in ["Service", "Deployment"]:
             assert (kind, namespace, "mcp-noc-" + mcp) in resources
@@ -287,6 +331,35 @@ def check_aap_order(objects, fixture, seats):
         assert "aap-admin-credentials" not in yaml.safe_dump([o for o in objects if o["metadata"].get("namespace") == ns])
 
 
+def check_seat_matrix(fixture, temp):
+    """Render orders from 1 to 40 seats: names stay valid and unique, cost stays linear,
+    and malformed orders are rejected up front rather than half-deployed."""
+    totals = {}
+    for count in (1, 2, 5, 20, 40):
+        order = {**fixture, "user": {**fixture["user"], "count": count, "prefix": "learner"}}
+        objects = render("field-content", CHART, NAMESPACE, write_values(temp / f"matrix-{count}.yaml", order))
+        inv.unique_resources(objects)
+        inv.valid_names(objects)
+        names = {o["metadata"]["name"] for o in objects if o["kind"] == "Namespace"}
+        assert names == {f"adnr-demo-learner{i}{s}" for i in range(1, count + 1) for s in ("", "-edge")}, count
+        apps = [o for o in objects if o["kind"] == "Application"]
+        assert len(apps) == 4 * count, (count, len(apps))
+        totals[count] = len(objects)
+    per_seat = totals[2] - totals[1]
+    assert all(totals[n] == totals[1] + (n - 1) * per_seat for n in totals), f"seat cost is not linear: {totals}"
+    for case, order_user, message in [
+        ("uppercase prefix", {"count": 2, "prefix": "Learner"}, "lowercase letters"),
+        ("underscore prefix", {"count": 2, "prefix": "bad_prefix"}, "lowercase letters"),
+        ("overlong prefix", {"count": 1, "prefix": "p" * 50}, "exceeds"),
+    ]:
+        order = {**fixture, "user": {**fixture["user"], **order_user}}
+        rejected = subprocess.run(
+            ["helm", "template", "field-content", CHART, "-f", write_values(temp / "reject.yaml", order)],
+            capture_output=True, text=True)
+        assert rejected.returncode and message in rejected.stderr, (case, rejected.stderr[-200:])
+    print(f"Seat matrix passed (objects per seat: {per_seat}).")
+
+
 def main(temp):
     # Build the same clean hub tree Argo gets. Never borrow local subcharts.
     for key in ["CACHE", "CONFIG", "DATA"]:
@@ -347,6 +420,7 @@ def main(temp):
         fixture["user"]["prefix"] = prefix
         values = write_values(temp / "prefixed.yaml", fixture)
         cases.append((render("field-content", CHART, NAMESPACE, values), seats))
+    schema_check(one, temp, "parent")
     for objects, seats in cases:
         check_ai_bootstrap(objects)
         check_aap_order(objects, fixture, seats)
@@ -360,7 +434,9 @@ def main(temp):
         for username in seats:
             ns = f"adnr-demo-{username}"
             count = check_seat(objects, ns, "adnr-maas", temp, charts, fixture["litemaas"]["apiKey"])
+            assert count <= SEAT_OBJECT_BUDGET, f"{ns}: {count} child objects exceed the per-seat budget {SEAT_OBJECT_BUDGET}"
             print(f"{ns}: {count} child resources")
+    check_seat_matrix(fixture, temp)
     print("Single-seat and two-seat Shared FSC renders passed against the local hub/edge charts.")
 
 

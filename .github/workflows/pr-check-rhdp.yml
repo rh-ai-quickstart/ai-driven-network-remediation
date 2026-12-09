@@ -2,9 +2,8 @@ name: RHDP E2E Tests
 
 # Single source of truth for everything RHDP. Shared FSC is App-of-apps on
 # OpenShift (Argo + AAP + OpenShift AI), which Kind cannot stand in for, so this
-# covers the offline contracts, the Showroom guide build and the red-green proof
-# that those contracts catch the bugs we already fixed. Do not add RHDP jobs to
-# other workflows; `make rhdp-contract-tests` is the one gate.
+# covers the offline contracts, the Showroom guide build and a real Argo CD on Kind.
+# Do not add RHDP jobs to other workflows; `make rhdp-contract-tests` is the one gate.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -30,8 +29,15 @@ jobs:
         with:
           version: v3.16.4
 
+      - name: Install kubeconform
+        run: |
+          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz \
+            | sudo tar -xz -C /usr/local/bin kubeconform
+
       - name: Run RHDP contract tests
         run: make rhdp-contract-tests
+        env:
+          RHDP_REQUIRE_KUBECONFORM: "1"
 
   showroom-build:
     name: Showroom Antora build
@@ -48,9 +54,10 @@ jobs:
       - name: Build Showroom guide
         run: make showroom-build
 
-  rhdp-regression-tests:
-    name: RHDP red-green regression tests
+  rhdp-argo-kind:
+    name: RHDP Argo CD on Kind
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - name: Checkout repository (full history for the fix commits)
         uses: actions/checkout@v5
@@ -65,5 +72,13 @@ jobs:
         with:
           version: v3.16.4
 
-      - name: Prove the contract tests catch the fixed bugs
-        run: make rhdp-regression-tests
+      - name: Install Kind
+        uses: helm/kind-action@v1
+        with:
+          install_only: true
+          version: v0.30.0
+
+      - name: Real Argo CD compares the seat Applications
+        run: make rhdp-kind-argo
+        env:
+          KEEP_CLUSTER: "0"
