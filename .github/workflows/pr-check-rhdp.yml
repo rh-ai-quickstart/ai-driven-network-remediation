@@ -3,9 +3,14 @@ name: RHDP E2E Tests
 # Shared FSC is App-of-apps on OpenShift (Argo + AAP + OpenShift AI). Kind cannot
 # stand in for that path. This workflow covers the offline RHDP contracts plus the
 # Showroom Antora build and guide↔seat integration checks that RHDP orders use.
+# push/merge_group re-run the gate on the merged result: PRs that pass alone can
+# still break each other (#243 and #244 both merged green and left main red).
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+  merge_group:
   workflow_dispatch:
 
 concurrency:
@@ -35,3 +40,23 @@ jobs:
 
       - name: Run RHDP + Showroom e2e
         run: make rhdp-showroom-e2e
+
+  rhdp-regression-tests:
+    name: RHDP red-green regression tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (full history for the fix commits)
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.16.4
+
+      - name: Prove the contract tests catch the fixed bugs
+        run: make rhdp-regression-tests

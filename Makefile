@@ -1144,6 +1144,12 @@ rhdp-contract-tests:
 		python3 deploy/test-showroom.py -q; \
 	fi
 
+# Red-green proof: re-introduce each fixed RHDP bug in a scratch git worktree and
+# require rhdp-contract-tests to fail on it. Needs full git history and network.
+.PHONY: rhdp-regression-tests
+rhdp-regression-tests:
+	python3 deploy/test-regressions.py
+
 # Build the Showroom Antora guide (same layout RHDP orders from site.yml / content/).
 .PHONY: showroom-build
 showroom-build:

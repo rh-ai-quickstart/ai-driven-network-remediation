@@ -6,6 +6,7 @@ from base64 import b64decode
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -66,7 +67,7 @@ def app_sources(app):
     return spec["sources"] if "sources" in spec else [spec["source"]]
 
 
-def check_seat(objects, namespace, secret_name, temp, charts):
+def check_seat(objects, namespace, secret_name, temp, charts, api_key):
     project = next(o["spec"] for o in objects if o["kind"] == "AppProject" and o["metadata"]["name"] == namespace)
     destinations = {d["namespace"] for d in project["destinations"]}
     assert destinations == {namespace, namespace + "-edge"}
@@ -77,34 +78,35 @@ def check_seat(objects, namespace, secret_name, temp, charts):
         dest = app["spec"]["destination"]["namespace"]
         sources = app_sources(app)
         name = sources[0]["helm"]["releaseName"]
-        assert len(sources) == (2 if name == "hub" else 1)
-        for index, source in enumerate(sources):
-            assert dest in destinations and source["repoURL"] in project["sourceRepos"]
-            assert source["helm"]["releaseName"] == name
-            chart = charts["llama-stack"] if index else charts[name]
-            values = temp / f"{namespace}-{name}-{index}.yaml"
-            helm = source["helm"]
-            if index:
-                assert source["path"].endswith("/llama-stack")
-                write_values(values, helm["valuesObject"])
-            else:
-                values.write_text(helm["values"])
-            assert "offline-test-only" not in values.read_text()
-            rendered = render(name, chart, dest, values)
-            if index:
-                assert len(rendered) == 1
-            for obj in rendered:
-                ns = obj["metadata"].get("namespace", dest)
-                key = (obj["kind"], ns, obj["metadata"]["name"])
-                assert ns == dest
-                assert obj["kind"] not in {"Namespace", "ClusterRole", "ClusterRoleBinding"}, key
-                if index:
-                    # Argo CD keeps the last source when both generate the same resource.
-                    assert key == ("Deployment", namespace, "llamastack-service")
-                    assert key in resources
-                else:
-                    assert key not in resources, key
-                resources[key] = obj
+        # Argo CD does not let a later source win: two sources that render the same
+        # kind/namespace/name raise RepeatedResourceWarning and stall the whole sync
+        # (#244), so every seat Application must be a single source.
+        assert len(sources) == 1, (name, "sources", len(sources))
+        source = sources[0]
+        assert dest in destinations and source["repoURL"] in project["sourceRepos"]
+        assert source["helm"]["releaseName"] == name
+        values = temp / f"{namespace}-{name}.yaml"
+        values.write_text(source["helm"]["values"])
+        # #244 deliberately passes the order key to llama-stack as a literal apiToken
+        # (the chart's init container cannot expand ${env.X}); no other app may carry it.
+        assert name == "hub" or api_key not in values.read_text(), name
+        rendered = render(name, charts[name], dest, values)
+        seen = set()
+        for obj in rendered:
+            ns = obj["metadata"].get("namespace", dest)
+            key = (obj["kind"], ns, obj["metadata"]["name"])
+            assert ns == dest
+            assert obj["kind"] not in {"Namespace", "ClusterRole", "ClusterRoleBinding"}, key
+            assert key not in seen, ("duplicate inside one chart", key)
+            # The same object from two Applications of one seat is also fatal.
+            assert key not in resources, ("duplicate across Applications", key)
+            seen.add(key)
+            resources[key] = obj
+        if name == "hub" and not getattr(check_seat, "probed", False):
+            check_seat.probed = True  # one probe is enough; each retry waits 10s
+            [llama_pod] = [r for k, r in resources.items() if k[0] == "Deployment" and k[2] == "llamastack-service"]
+            [probe] = llama_pod["spec"]["template"]["spec"]["initContainers"]
+            check_model_probe(probe["command"], api_key)
 
     for mcp in ["openshift", "kafka", "aap", "servicenow"]:
         for kind in ["Service", "Deployment"]:
@@ -156,14 +158,18 @@ def check_seat(objects, namespace, secret_name, temp, charts):
     assert ("PersistentVolumeClaim", namespace, "llama-stack-data") in resources
     config = resources["ConfigMap", namespace, "run-config"]["data"]["config.yaml"]
     provider = next(p for p in yaml.safe_load(config)["providers"]["inference"] if p["provider_id"] == "adnr-llm")
-    assert provider["config"]["api_token"] == "${env.ADNR_MAAS_API_KEY}"
+    assert provider["config"]["api_token"] in ("${env.ADNR_MAAS_API_KEY}", api_key)
     assert provider["config"]["tls_verify"] is True
     pods = llama["template"]["spec"]
     [probe] = pods["initContainers"]
     assert probe["name"] == "wait-for-models"
-    for container in [probe, *pods["containers"]]:
-        binding = next(e for e in container["env"] if e["name"] == "ADNR_MAAS_API_KEY")
-        assert binding["valueFrom"] == {"secretKeyRef": {"name": secret_name, "key": "api-key"}}
+    # #244: the probe carries the literal apiToken in its script; the main container
+    # reads the same key from the chart's llama-stack-env Secret.
+    [main] = pods["containers"]
+    assert main["envFrom"] == [{"secretRef": {"name": "llama-stack-env"}}]
+    env_secret = resources["Secret", namespace, "llama-stack-env"]
+    key = env_secret.get("stringData", {}).get("ADNR_MAAS_API_KEY") or b64decode(env_secret["data"]["ADNR_MAAS_API_KEY"]).decode()
+    assert key == api_key
     assert ("Secret", namespace, secret_name) not in resources
     predictors = [o for o in objects if o["kind"] == "InferenceService" and o["metadata"]["namespace"] == namespace]
     consumers = {
@@ -220,9 +226,8 @@ def check_ai_bootstrap(objects):
             assert obj["metadata"]["annotations"]["argocd.argoproj.io/sync-options"] == "SkipDryRunOnMissingResource=true"
 
 
-def check_model_probe(command):
+def check_model_probe(command, fixture_key):
     requests = []
-    fixture_key = "fixture-seat-key"
 
     class MaaS(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -240,10 +245,15 @@ def check_model_probe(command):
         worker = Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
-            subprocess.run(command, env={
-                **os.environ, "MAAS_URL": f"http://127.0.0.1:{server.server_port}/v1/",
-                "ADNR_MAAS_API_KEY": fixture_key, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1",
-            }, timeout=15, capture_output=True, check=True)
+            # The subchart bakes the model URL and apiToken into the script, so point
+            # the rendered URL at the local server and run everything else as shipped.
+            script = re.sub(r"https?://[^\s#]+/models", f"http://127.0.0.1:{server.server_port}/v1/models", command[-1])
+            assert "127.0.0.1" in script, "no model URL found in the wait-for-models script"
+            probe = subprocess.run([*command[:-1], script], env={
+                **os.environ, "ADNR_MAAS_API_KEY": fixture_key,
+                "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1",
+            }, timeout=40, capture_output=True, text=True)
+            assert probe.returncode == 0, f"wait-for-models init script failed: {probe.stderr.strip()}"
         finally:
             server.shutdown()
             worker.join()
@@ -302,10 +312,9 @@ def main(temp):
     apps = {app_sources(o)[0]["helm"]["releaseName"]: app_sources(o)
             for o in one if o["kind"] == "Application"}
     sources = {name: app[0] for name, app in apps.items()}
-    overlay = apps["hub"][1]
-    assert overlay["repoURL"] == fixture["gitops"]["repoURL"]
-    assert overlay["targetRevision"] == fixture["gitops"]["revision"]
-    assert overlay["path"] == fixture["gitops"]["path"] + "/llama-stack"
+    # #244: the hub Application is one source. A second source re-rendering the
+    # llama-stack Deployment halts the Argo CD sync before Gitea exists.
+    assert all(len(a) == 1 for a in apps.values()), f"each seat Application must be a single source: {apps}"
     # Empty quickstart.* falls back to the ordered gitops repo/revision.
     assert sources["hub"]["repoURL"] == fixture["gitops"]["repoURL"]
     assert sources["hub"]["targetRevision"] == fixture["gitops"]["revision"]
@@ -321,7 +330,6 @@ def main(temp):
         "hub": hub,
         "edge": ROOT / "edge/helm",
         "cpu": ROOT / "e2e-showcase/cpu-misconfiguration/chart",
-        "llama-stack": CHART / "llama-stack",
     }
     mcp = sources["mcp"]
     run("helm", "repo", "add", "ai-architecture-charts", mcp["repoURL"])
@@ -329,10 +337,6 @@ def main(temp):
     run("helm", "pull", mcp["chart"], "--repo", mcp["repoURL"], "--version", mcp["targetRevision"],
         "--untar", "--untardir", temp)
     charts["mcp"] = temp / mcp["chart"]
-    overlay_values = write_values(temp / "llama-stack.yaml", overlay["helm"]["valuesObject"])
-    [llama] = render("hub", charts["llama-stack"], "adnr-demo-user1", overlay_values)
-    [probe] = llama["spec"]["template"]["spec"]["initContainers"]
-    check_model_probe(probe["command"])
     # Two-seat RHDP orders inject one LiteMaaS key; model-access copies it into
     # each seat's adnr-maas Secret when existingMaaSSecret is unset.
     fixture["user"]["count"] = 2
@@ -355,7 +359,7 @@ def main(temp):
                 if o["kind"] == "Secret" and o["metadata"]["name"] == "adnr-maas"] == [f"adnr-demo-{user}" for user in seats]
         for username in seats:
             ns = f"adnr-demo-{username}"
-            count = check_seat(objects, ns, "adnr-maas", temp, charts)
+            count = check_seat(objects, ns, "adnr-maas", temp, charts, fixture["litemaas"]["apiKey"])
             print(f"{ns}: {count} child resources")
     print("Single-seat and two-seat Shared FSC renders passed against the local hub/edge charts.")
 
