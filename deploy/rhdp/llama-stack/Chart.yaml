@@ -1,4 +1,0 @@
-apiVersion: v2
-name: fsc-llama-stack
-description: Llama Stack Deployment with seat-scoped MaaS readiness
-version: 0.1.0
