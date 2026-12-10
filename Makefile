@@ -1134,6 +1134,7 @@ rhdp-contract-tests:
 	helm lint deploy/rhdp -f deploy/rhdp/ci/lint-values.yaml
 	python3 deploy/test-enable-ai.py -q
 	python3 deploy/test-aap.py -q
+	python3 deploy/test-invariants.py -q
 	@set -e; if command -v uv >/dev/null 2>&1; then \
 		uv run --script deploy/test-playbooks.py -q; \
 		uv run --script deploy/verify-rhdp.py; \
@@ -1143,6 +1144,12 @@ rhdp-contract-tests:
 		python3 deploy/verify-rhdp.py; \
 		python3 deploy/test-showroom.py -q; \
 	fi
+
+# Tier 2: a real Argo CD on Kind compares the seat Applications (stub CRDs, no workloads).
+# Needs docker, kind, kubectl, helm and network. SEATS=2 by default.
+.PHONY: rhdp-kind-argo
+rhdp-kind-argo:
+	bash scripts/ci/rhdp-kind-argo.sh
 
 # Build the Showroom Antora guide (same layout RHDP orders from site.yml / content/).
 .PHONY: showroom-build
