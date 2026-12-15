@@ -3,7 +3,7 @@
 # ///
 """Assert Argo CD generated and compared every seat Application cleanly (tier 2).
 
-    kubectl get applications.argoproj.io -n openshift-gitops -o json | python3 deploy/check-argo-apps.py
+    kubectl get applications.argoproj.io -n openshift-gitops -o json | python3 deploy/rhdp/tests/kind/check_argo_apps.py
 
 Argo CD reports problems it only finds while comparing live state with rendered
 manifests as Application conditions. RepeatedResourceWarning (#244) is one: the

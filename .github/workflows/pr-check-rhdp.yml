@@ -59,7 +59,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - name: Checkout repository (full history for the fix commits)
+      - name: Checkout repository (the git server inside Kind serves this checkout)
         uses: actions/checkout@v5
         with:
           fetch-depth: 0

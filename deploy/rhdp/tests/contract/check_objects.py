@@ -3,7 +3,7 @@
 # ///
 """Run the shared RHDP object contract on a `kubectl get ... -o yaml` dump (tier 2).
 
-    kubectl get deploy,sts,svc,job,cm,secret,sa,pvc -A -o yaml | python3 deploy/check-objects.py
+    kubectl get deploy,sts,svc,job,cm,secret,sa,pvc -A -o yaml | python3 deploy/rhdp/tests/contract/check_objects.py
 """
 import sys
 from pathlib import Path
@@ -11,7 +11,7 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import rhdp_invariants as inv  # noqa: E402
+import invariants as inv  # noqa: E402
 
 
 def main(stream):

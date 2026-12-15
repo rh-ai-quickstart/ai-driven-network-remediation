@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
-HOOK = Path(__file__).parent / "rhdp/files/enable-ai.py"
+HOOK = Path(__file__).resolve().parents[4] / "deploy/rhdp/files/enable-ai.py"
 
 
 class EnableAITest(unittest.TestCase):
