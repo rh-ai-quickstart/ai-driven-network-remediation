@@ -1,22 +1,42 @@
 # /// script
 # dependencies = ["PyYAML==6.0.3"]
 # ///
-"""Render the Shared RHDP FSC parent and its child charts without a cluster."""
+"""Render the Shared RHDP FSC parent and its child charts without a cluster.
+
+Where each fixed bug is locked in (all run by `make rhdp-contract-tests`):
+  #242 seats from user.count      -> the 1/2/prefixed cases and check_seat_matrix below
+  #242 provision as PostSync      -> check_aap_order, rhdp_invariants.hook_needs
+  #243 custom seat prefixes       -> the learner / "2" / explicit-user1 cases, matrix rejections
+  #244 duplicate llamastack       -> single-source assertion and cross-Application duplicate
+                                     check in check_seat, rhdp_invariants.unique_resources
+  #244 apiToken bad substitution  -> check_model_probe runs the real wait-for-models script
+  MaaS key reuse across seats     -> one adnr-maas Secret per seat in main()
+  seat-scoped AAP execution env   -> deploy/test-aap.py
+"""
 from base64 import b64decode
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
+import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from threading import Thread
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rhdp_invariants as inv
+
 ROOT = Path(__file__).resolve().parents[1]
 CHART = ROOT / "deploy/rhdp"
 NAMESPACE = "openshift-gitops"
+# Child objects Argo CD tracks per seat. 75 today; growth multiplies across every seat
+# (the 5-seat order already OOMKilled a 2Gi application-controller), so raising this
+# must be a conscious, reviewed change.
+SEAT_OBJECT_BUDGET = 80
 
 
 def run(*args, cwd=None):
@@ -31,6 +51,23 @@ def render(name, chart, namespace, values):
 def write_values(path, values):
     path.write_text(yaml.safe_dump(values))
     return path
+
+
+def schema_check(objects, temp, label):
+    """Validate rendered objects against the Kubernetes OpenAPI schemas with kubeconform.
+
+    CRDs without a published schema (Argo CD, KServe, Routes) are skipped, everything
+    core is strict. CI sets RHDP_REQUIRE_KUBECONFORM=1 so a missing binary is an error.
+    """
+    if not shutil.which("kubeconform"):
+        assert not os.environ.get("RHDP_REQUIRE_KUBECONFORM"), "kubeconform is required but not installed"
+        print(f"SKIP kubeconform ({label}): binary not installed")
+        return
+    dump = temp / f"{label}-schema.yaml"
+    dump.write_text(yaml.safe_dump_all(objects))
+    result = subprocess.run(["kubeconform", "-strict", "-ignore-missing-schemas", "-summary", str(dump)],
+                            capture_output=True, text=True)
+    assert result.returncode == 0, f"kubeconform ({label}): {result.stdout}{result.stderr}"
 
 
 def check_seat_access(objects, hub, resources):
@@ -66,7 +103,7 @@ def app_sources(app):
     return spec["sources"] if "sources" in spec else [spec["source"]]
 
 
-def check_seat(objects, namespace, secret_name, temp, charts):
+def check_seat(objects, namespace, secret_name, temp, charts, api_key):
     project = next(o["spec"] for o in objects if o["kind"] == "AppProject" and o["metadata"]["name"] == namespace)
     destinations = {d["namespace"] for d in project["destinations"]}
     assert destinations == {namespace, namespace + "-edge"}
@@ -77,35 +114,44 @@ def check_seat(objects, namespace, secret_name, temp, charts):
         dest = app["spec"]["destination"]["namespace"]
         sources = app_sources(app)
         name = sources[0]["helm"]["releaseName"]
-        assert len(sources) == (2 if name == "hub" else 1)
-        for index, source in enumerate(sources):
-            assert dest in destinations and source["repoURL"] in project["sourceRepos"]
-            assert source["helm"]["releaseName"] == name
-            chart = charts["llama-stack"] if index else charts[name]
-            values = temp / f"{namespace}-{name}-{index}.yaml"
-            helm = source["helm"]
-            if index:
-                assert source["path"].endswith("/llama-stack")
-                write_values(values, helm["valuesObject"])
-            else:
-                values.write_text(helm["values"])
-            assert "offline-test-only" not in values.read_text()
-            rendered = render(name, chart, dest, values)
-            if index:
-                assert len(rendered) == 1
-            for obj in rendered:
-                ns = obj["metadata"].get("namespace", dest)
-                key = (obj["kind"], ns, obj["metadata"]["name"])
-                assert ns == dest
-                assert obj["kind"] not in {"Namespace", "ClusterRole", "ClusterRoleBinding"}, key
-                if index:
-                    # Argo CD keeps the last source when both generate the same resource.
-                    assert key == ("Deployment", namespace, "llamastack-service")
-                    assert key in resources
-                else:
-                    assert key not in resources, key
-                resources[key] = obj
+        # Argo CD does not let a later source win: two sources that render the same
+        # kind/namespace/name raise RepeatedResourceWarning and stall the whole sync
+        # (#244), so every seat Application must be a single source.
+        assert len(sources) == 1, (name, "sources", len(sources))
+        source = sources[0]
+        assert dest in destinations and source["repoURL"] in project["sourceRepos"]
+        assert source["helm"]["releaseName"] == name
+        values = temp / f"{namespace}-{name}.yaml"
+        values.write_text(source["helm"]["values"])
+        # #244 deliberately passes the order key to llama-stack as a literal apiToken
+        # (the chart's init container cannot expand ${env.X}); no other app may carry it.
+        assert name == "hub" or api_key not in values.read_text(), name
+        rendered = render(name, charts[name], dest, values)
+        seen = set()
+        for obj in rendered:
+            ns = obj["metadata"].get("namespace", dest)
+            key = (obj["kind"], ns, obj["metadata"]["name"])
+            assert ns == dest
+            assert obj["kind"] not in {"Namespace", "ClusterRole", "ClusterRoleBinding"}, key
+            assert key not in seen, ("duplicate inside one chart", key)
+            # The same object from two Applications of one seat is also fatal.
+            assert key not in resources, ("duplicate across Applications", key)
+            seen.add(key)
+            obj["metadata"].setdefault("namespace", dest)
+            resources[key] = obj
+        if name == "hub" and not getattr(check_seat, "probed", False):
+            check_seat.probed = True  # one probe is enough; each retry waits 10s
+            [llama_pod] = [r for k, r in resources.items() if k[0] == "Deployment" and k[2] == "llamastack-service"]
+            [probe] = llama_pod["spec"]["template"]["spec"]["initContainers"]
+            check_model_probe(probe["command"], api_key)
 
+    # Generic contract shared with the Kind tier: no cluster needed. The parent chart
+    # owns some objects the children consume (ServiceAccounts, adnr-maas), so check
+    # the parent render and this seat's children together.
+    seat = [o for o in objects if o["metadata"].get("namespace") in (namespace, namespace + "-edge")]
+    inv.check_seat_objects(seat + list(resources.values()))
+    inv.hook_needs(objects + list(resources.values()), "-provision", "gitea-init")
+    schema_check(list(resources.values()), temp, namespace + "-children")
     for mcp in ["openshift", "kafka", "aap", "servicenow"]:
         for kind in ["Service", "Deployment"]:
             assert (kind, namespace, "mcp-noc-" + mcp) in resources
@@ -156,14 +202,18 @@ def check_seat(objects, namespace, secret_name, temp, charts):
     assert ("PersistentVolumeClaim", namespace, "llama-stack-data") in resources
     config = resources["ConfigMap", namespace, "run-config"]["data"]["config.yaml"]
     provider = next(p for p in yaml.safe_load(config)["providers"]["inference"] if p["provider_id"] == "adnr-llm")
-    assert provider["config"]["api_token"] == "${env.ADNR_MAAS_API_KEY}"
+    assert provider["config"]["api_token"] in ("${env.ADNR_MAAS_API_KEY}", api_key)
     assert provider["config"]["tls_verify"] is True
     pods = llama["template"]["spec"]
     [probe] = pods["initContainers"]
     assert probe["name"] == "wait-for-models"
-    for container in [probe, *pods["containers"]]:
-        binding = next(e for e in container["env"] if e["name"] == "ADNR_MAAS_API_KEY")
-        assert binding["valueFrom"] == {"secretKeyRef": {"name": secret_name, "key": "api-key"}}
+    # #244: the probe carries the literal apiToken in its script; the main container
+    # reads the same key from the chart's llama-stack-env Secret.
+    [main] = pods["containers"]
+    assert main["envFrom"] == [{"secretRef": {"name": "llama-stack-env"}}]
+    env_secret = resources["Secret", namespace, "llama-stack-env"]
+    key = env_secret.get("stringData", {}).get("ADNR_MAAS_API_KEY") or b64decode(env_secret["data"]["ADNR_MAAS_API_KEY"]).decode()
+    assert key == api_key
     assert ("Secret", namespace, secret_name) not in resources
     predictors = [o for o in objects if o["kind"] == "InferenceService" and o["metadata"]["namespace"] == namespace]
     consumers = {
@@ -220,9 +270,8 @@ def check_ai_bootstrap(objects):
             assert obj["metadata"]["annotations"]["argocd.argoproj.io/sync-options"] == "SkipDryRunOnMissingResource=true"
 
 
-def check_model_probe(command):
+def check_model_probe(command, fixture_key):
     requests = []
-    fixture_key = "fixture-seat-key"
 
     class MaaS(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -240,10 +289,15 @@ def check_model_probe(command):
         worker = Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
-            subprocess.run(command, env={
-                **os.environ, "MAAS_URL": f"http://127.0.0.1:{server.server_port}/v1/",
-                "ADNR_MAAS_API_KEY": fixture_key, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1",
-            }, timeout=15, capture_output=True, check=True)
+            # The subchart bakes the model URL and apiToken into the script, so point
+            # the rendered URL at the local server and run everything else as shipped.
+            script = re.sub(r"https?://[^\s#]+/models", f"http://127.0.0.1:{server.server_port}/v1/models", command[-1])
+            assert "127.0.0.1" in script, "no model URL found in the wait-for-models script"
+            probe = subprocess.run([*command[:-1], script], env={
+                **os.environ, "ADNR_MAAS_API_KEY": fixture_key,
+                "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1",
+            }, timeout=40, capture_output=True, text=True)
+            assert probe.returncode == 0, f"wait-for-models init script failed: {probe.stderr.strip()}"
         finally:
             server.shutdown()
             worker.join()
@@ -277,6 +331,35 @@ def check_aap_order(objects, fixture, seats):
         assert "aap-admin-credentials" not in yaml.safe_dump([o for o in objects if o["metadata"].get("namespace") == ns])
 
 
+def check_seat_matrix(fixture, temp):
+    """Render orders from 1 to 40 seats: names stay valid and unique, cost stays linear,
+    and malformed orders are rejected up front rather than half-deployed."""
+    totals = {}
+    for count in (1, 2, 5, 20, 40):
+        order = {**fixture, "user": {**fixture["user"], "count": count, "prefix": "learner"}}
+        objects = render("field-content", CHART, NAMESPACE, write_values(temp / f"matrix-{count}.yaml", order))
+        inv.unique_resources(objects)
+        inv.valid_names(objects)
+        names = {o["metadata"]["name"] for o in objects if o["kind"] == "Namespace"}
+        assert names == {f"adnr-demo-learner{i}{s}" for i in range(1, count + 1) for s in ("", "-edge")}, count
+        apps = [o for o in objects if o["kind"] == "Application"]
+        assert len(apps) == 4 * count, (count, len(apps))
+        totals[count] = len(objects)
+    per_seat = totals[2] - totals[1]
+    assert all(totals[n] == totals[1] + (n - 1) * per_seat for n in totals), f"seat cost is not linear: {totals}"
+    for case, order_user, message in [
+        ("uppercase prefix", {"count": 2, "prefix": "Learner"}, "lowercase letters"),
+        ("underscore prefix", {"count": 2, "prefix": "bad_prefix"}, "lowercase letters"),
+        ("overlong prefix", {"count": 1, "prefix": "p" * 50}, "exceeds"),
+    ]:
+        order = {**fixture, "user": {**fixture["user"], **order_user}}
+        rejected = subprocess.run(
+            ["helm", "template", "field-content", CHART, "-f", write_values(temp / "reject.yaml", order)],
+            capture_output=True, text=True)
+        assert rejected.returncode and message in rejected.stderr, (case, rejected.stderr[-200:])
+    print(f"Seat matrix passed (objects per seat: {per_seat}).")
+
+
 def main(temp):
     # Build the same clean hub tree Argo gets. Never borrow local subcharts.
     for key in ["CACHE", "CONFIG", "DATA"]:
@@ -302,10 +385,9 @@ def main(temp):
     apps = {app_sources(o)[0]["helm"]["releaseName"]: app_sources(o)
             for o in one if o["kind"] == "Application"}
     sources = {name: app[0] for name, app in apps.items()}
-    overlay = apps["hub"][1]
-    assert overlay["repoURL"] == fixture["gitops"]["repoURL"]
-    assert overlay["targetRevision"] == fixture["gitops"]["revision"]
-    assert overlay["path"] == fixture["gitops"]["path"] + "/llama-stack"
+    # #244: the hub Application is one source. A second source re-rendering the
+    # llama-stack Deployment halts the Argo CD sync before Gitea exists.
+    assert all(len(a) == 1 for a in apps.values()), f"each seat Application must be a single source: {apps}"
     # Empty quickstart.* falls back to the ordered gitops repo/revision.
     assert sources["hub"]["repoURL"] == fixture["gitops"]["repoURL"]
     assert sources["hub"]["targetRevision"] == fixture["gitops"]["revision"]
@@ -321,7 +403,6 @@ def main(temp):
         "hub": hub,
         "edge": ROOT / "edge/helm",
         "cpu": ROOT / "e2e-showcase/cpu-misconfiguration/chart",
-        "llama-stack": CHART / "llama-stack",
     }
     mcp = sources["mcp"]
     run("helm", "repo", "add", "ai-architecture-charts", mcp["repoURL"])
@@ -329,10 +410,6 @@ def main(temp):
     run("helm", "pull", mcp["chart"], "--repo", mcp["repoURL"], "--version", mcp["targetRevision"],
         "--untar", "--untardir", temp)
     charts["mcp"] = temp / mcp["chart"]
-    overlay_values = write_values(temp / "llama-stack.yaml", overlay["helm"]["valuesObject"])
-    [llama] = render("hub", charts["llama-stack"], "adnr-demo-user1", overlay_values)
-    [probe] = llama["spec"]["template"]["spec"]["initContainers"]
-    check_model_probe(probe["command"])
     # Two-seat RHDP orders inject one LiteMaaS key; model-access copies it into
     # each seat's adnr-maas Secret when existingMaaSSecret is unset.
     fixture["user"]["count"] = 2
@@ -343,6 +420,7 @@ def main(temp):
         fixture["user"]["prefix"] = prefix
         values = write_values(temp / "prefixed.yaml", fixture)
         cases.append((render("field-content", CHART, NAMESPACE, values), seats))
+    schema_check(one, temp, "parent")
     for objects, seats in cases:
         check_ai_bootstrap(objects)
         check_aap_order(objects, fixture, seats)
@@ -355,8 +433,10 @@ def main(temp):
                 if o["kind"] == "Secret" and o["metadata"]["name"] == "adnr-maas"] == [f"adnr-demo-{user}" for user in seats]
         for username in seats:
             ns = f"adnr-demo-{username}"
-            count = check_seat(objects, ns, "adnr-maas", temp, charts)
+            count = check_seat(objects, ns, "adnr-maas", temp, charts, fixture["litemaas"]["apiKey"])
+            assert count <= SEAT_OBJECT_BUDGET, f"{ns}: {count} child objects exceed the per-seat budget {SEAT_OBJECT_BUDGET}"
             print(f"{ns}: {count} child resources")
+    check_seat_matrix(fixture, temp)
     print("Single-seat and two-seat Shared FSC renders passed against the local hub/edge charts.")
 
 

@@ -1,8 +1,8 @@
 # Offline render fixture. FSC supplies these fields on a real Shared order.
 guid: demo
 gitops:
-  repoURL: https://github.com/ccamacho/ai-driven-network-remediation.git
-  revision: rhdp-integrated
+  repoURL: https://github.com/rh-ai-quickstart/ai-driven-network-remediation.git
+  revision: main
   path: deploy/rhdp
 quickstart:
   repoURL: ""
