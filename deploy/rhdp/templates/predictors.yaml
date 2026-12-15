@@ -1,13 +1,12 @@
-{{- include "adnr.expandUsers" . -}}
-{{- range .Values.multi_user.users }}
-{{- $hub := printf "adnr-%s-%s" $.Values.guid .username }}
 {{- range $name, $task := dict "ran-ml-service" "detect" "ran-rca-ml-service" "classify" }}
 ---
 apiVersion: serving.kserve.io/v1beta1
 kind: InferenceService
 metadata:
   name: {{ $name }}
-  namespace: {{ $hub }}
+  namespace: {{ include "adnr.modelNamespace" $ }}
+  labels:
+    networking.kserve.io/visibility: cluster-local
   annotations:
     # The enable-ai hook registers this API during the first parent sync.
     argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
@@ -40,5 +39,4 @@ spec:
         resources:
           requests: {cpu: 500m, memory: 1Gi}
           limits: {cpu: "2", memory: 2Gi}
-{{- end }}
 {{- end }}

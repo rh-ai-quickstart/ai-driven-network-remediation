@@ -1,4 +1,12 @@
 {{- include "adnr.expandUsers" . -}}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ include "adnr.modelNamespace" . }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+  labels:
+    argocd.argoproj.io/managed-by: {{ .Release.Namespace }}
 {{- range .Values.multi_user.users }}
 {{- $user := .username }}
 {{- $hub := printf "adnr-%s-%s" $.Values.guid $user }}
