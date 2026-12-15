@@ -20,7 +20,7 @@ endif::[]
 |===
 
 Your *application namespace* runs the dashboards and the services that process your incidents, including the Network agent.
-The RAN services call shared predictor endpoints in a separate namespace on the same cluster.
+The RAN services call the predictors through shared in-cluster endpoints.
 Your *edge namespace* contains the workloads that Network automation changes and the ConfigMap that records RAN simulator actions.
 
 == Sign in to the lab apps
