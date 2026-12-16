@@ -7,13 +7,14 @@
 # RepeatedResourceWarning (#244). Then it dumps the objects Argo rendered and runs the
 # same object contract as the offline tier.
 #
-#   bash scripts/ci/rhdp-kind-argo.sh            # create cluster, run, keep cluster
-#   KEEP_CLUSTER=0 bash scripts/ci/rhdp-kind-argo.sh   # delete the cluster afterwards
+#   make rhdp-kind-argo                          # create cluster, run, keep cluster
+#   KEEP_CLUSTER=0 make rhdp-kind-argo         # delete the cluster afterwards
 #   SEATS=2 ARGOCD_VERSION=v2.14.11 CLUSTER=rhdp-argo REVISION=HEAD
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
 cd "${ROOT}"
+TESTS="${ROOT}/deploy/rhdp/tests"
 CLUSTER="${CLUSTER:-rhdp-argo}"
 SEATS="${SEATS:-2}"
 ARGOCD_VERSION="${ARGOCD_VERSION:-v2.14.11}"
@@ -26,6 +27,8 @@ cleanup() { rm -rf "${WORK}"; [[ "${KEEP_CLUSTER}" == 1 ]] || kind delete cluste
 diagnose() {
   echo "=== FAILED: cluster diagnostics" >&2
   kubectl get pods -A 2>&1 | tail -30 >&2 || true
+  # A crash-looping kube-proxy/coredns ("too many open files") means the host inotify limit, not the chart.
+  kubectl -n kube-system logs -l k8s-app=kube-proxy --tail=3 2>&1 | cut -c1-300 >&2 || true
   kubectl -n "${NS}" get applications.argoproj.io -o custom-columns=NAME:.metadata.name,SYNC:.status.sync.status,CONDITIONS:.status.conditions[*].message 2>&1 | cut -c1-400 >&2 || true
 }
 trap diagnose ERR
@@ -94,16 +97,17 @@ PY
 helm template field-content deploy/rhdp -n "${NS}" -f "${WORK}/order.yaml" > "${WORK}/parent.yaml"
 
 log "Stub CRDs for the OpenShift, AAP and OpenShift AI kinds"
-python3 deploy/ci/stub-crds.py \
+python3 "${TESTS}/kind/stub_crds.py" \
   route.openshift.io/v1/Route serving.kserve.io/v1beta1/InferenceService \
   monitoring.coreos.com/v1/ServiceMonitor < "${WORK}/parent.yaml" | kubectl apply -f -
 
-log "Apply Namespaces, AppProjects and Applications only (hooks need real operators)"
+log "Apply the parent chart's seat objects (hook Jobs need real operators, so they are skipped)"
 python3 - "${WORK}" <<'PY'
 import sys, yaml
 work = sys.argv[1]
 keep = [d for d in yaml.safe_load_all(open(f"{work}/parent.yaml"))
-        if d and d["kind"] in ("Namespace", "AppProject", "Application")]
+        if d and (d["kind"] in ("Namespace", "AppProject", "Application")
+                  or (d["kind"] != "Job" and d["metadata"].get("namespace", "").startswith("adnr-")))]
 yaml.safe_dump_all(keep, open(f"{work}/argo.yaml", "w"))
 print(sum(d["kind"] == "Application" for d in keep), "Applications")
 PY
@@ -122,11 +126,23 @@ kubectl -n "${NS}" get applications.argoproj.io
 log "Assert Argo CD compared every Application cleanly"
 # Argo CD records transient errors while the repo server and git server settle, so retry
 # for two minutes; persistent conditions such as RepeatedResourceWarning still fail.
+compared=0
 for attempt in $(seq 1 24); do
-  if kubectl -n "${NS}" get applications.argoproj.io -o json | python3 deploy/check-argo-apps.py "${EXPECT}" 2>"${WORK}/check.err"; then
+  if kubectl -n "${NS}" get applications.argoproj.io -o json | python3 "${TESTS}/kind/check_argo_apps.py" "${EXPECT}" 2>"${WORK}/check.err"; then
+    compared=1
+    break
+  fi
+  sleep 5
+done
+if [[ "${compared}" != 1 ]]; then cat "${WORK}/check.err"; exit 1; fi
+
+log "Run the offline object contract on what Argo CD applied"
+for attempt in $(seq 1 24); do
+  kubectl get deploy,sts,svc,job,cm,secret,sa,pvc -A -o yaml > "${WORK}/live.yaml"
+  if python3 "${TESTS}/contract/check_objects.py" "${WORK}/live.yaml" 2>"${WORK}/objects.err"; then
     exit 0
   fi
   sleep 5
 done
-cat "${WORK}/check.err"
+cat "${WORK}/objects.err"
 exit 1

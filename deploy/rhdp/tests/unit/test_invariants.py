@@ -1,4 +1,4 @@
-"""Red-green unit tests for deploy/rhdp_invariants.py: each invariant passes on a
+"""Red-green unit tests for deploy/rhdp/tests/contract/invariants.py: each invariant passes on a
 healthy object set and fails on the bug it exists to catch. No helm, no cluster."""
 import copy
 import subprocess
@@ -6,15 +6,12 @@ import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import importlib.util  # noqa: E402
-import rhdp_invariants as inv  # noqa: E402
+TESTS = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(TESTS / "contract"), str(TESTS / "kind")]
+import invariants as inv  # noqa: E402
+import check_argo_apps as argo  # noqa: E402
 
-_spec = importlib.util.spec_from_file_location("argo", Path(__file__).with_name("check-argo-apps.py"))
-argo = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(argo)
-
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[4]
 NS = "seat"
 
 

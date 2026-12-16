@@ -8,7 +8,7 @@ import unittest
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[4]
 CONTENT = ROOT / "content"
 PAGES = CONTENT / "modules" / "ROOT" / "pages"
 IMAGES = CONTENT / "modules" / "ROOT" / "images"
