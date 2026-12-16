@@ -2,7 +2,7 @@
 
 Each check takes plain Kubernetes objects (dicts) and raises AssertionError with
 a message naming the offender. They work on `helm template` output (tier 1, see
-verify-rhdp.py) and are meant to take a `kubectl get -o yaml` dump from Kind
+verify_rhdp.py) and are meant to take a `kubectl get -o yaml` dump from Kind
 unchanged (tier 2), so one contract covers both.
 """
 import re

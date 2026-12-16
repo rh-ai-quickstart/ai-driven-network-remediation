@@ -1,0 +1,2 @@
+# Test suites live next to the chart but are not part of it.
+tests/

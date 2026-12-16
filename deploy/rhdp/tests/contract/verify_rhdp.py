@@ -5,13 +5,13 @@
 
 Where each fixed bug is locked in (all run by `make rhdp-contract-tests`):
   #242 seats from user.count      -> the 1/2/prefixed cases and check_seat_matrix below
-  #242 provision as PostSync      -> check_aap_order, rhdp_invariants.hook_needs
+  #242 provision as PostSync      -> check_aap_order, invariants.hook_needs
   #243 custom seat prefixes       -> the learner / "2" / explicit-user1 cases, matrix rejections
   #244 duplicate llamastack       -> single-source assertion and cross-Application duplicate
-                                     check in check_seat, rhdp_invariants.unique_resources
+                                     check in check_seat, invariants.unique_resources
   #244 apiToken bad substitution  -> check_model_probe runs the real wait-for-models script
   MaaS key reuse across seats     -> one adnr-maas Secret per seat in main()
-  seat-scoped AAP execution env   -> deploy/test-aap.py
+  seat-scoped AAP execution env   -> deploy/rhdp/tests/unit/test_aap.py
 """
 from base64 import b64decode
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -28,9 +28,9 @@ from threading import Thread
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import rhdp_invariants as inv
+import invariants as inv
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[4]
 CHART = ROOT / "deploy/rhdp"
 NAMESPACE = "openshift-gitops"
 # Child objects Argo CD tracks per seat. 75 today; growth multiplies across every seat

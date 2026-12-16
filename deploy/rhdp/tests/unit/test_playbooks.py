@@ -15,7 +15,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent / "rhdp/files/playbooks"
+ROOT = Path(__file__).resolve().parents[4] / "deploy/rhdp/files/playbooks"
 
 
 class PlaybookTests(unittest.TestCase):
@@ -23,7 +23,7 @@ class PlaybookTests(unittest.TestCase):
     def setUpClass(cls):
         cls.ansible = shutil.which("ansible-playbook")
         if not cls.ansible:
-            raise RuntimeError("Run with uv run --script deploy/test-playbooks.py")
+            raise RuntimeError("ansible-playbook not found: install uv (the suite pulls ansible-core via `uv run --script`) or ansible-core")
         cls.directory = tempfile.TemporaryDirectory(prefix="adnr-playbooks-")
         cls.tmp = Path(cls.directory.name)
         config = cls.tmp / "openssl.cnf"
