@@ -103,7 +103,7 @@ def app_sources(app):
     return spec["sources"] if "sources" in spec else [spec["source"]]
 
 
-def check_seat(objects, namespace, secret_name, temp, charts, api_key):
+def check_seat(objects, namespace, model_namespace, secret_name, temp, charts, api_key):
     project = next(o["spec"] for o in objects if o["kind"] == "AppProject" and o["metadata"]["name"] == namespace)
     destinations = {d["namespace"] for d in project["destinations"]}
     assert destinations == {namespace, namespace + "-edge"}
@@ -215,26 +215,60 @@ def check_seat(objects, namespace, secret_name, temp, charts, api_key):
     key = env_secret.get("stringData", {}).get("ADNR_MAAS_API_KEY") or b64decode(env_secret["data"]["ADNR_MAAS_API_KEY"]).decode()
     assert key == api_key
     assert ("Secret", namespace, secret_name) not in resources
-    predictors = [o for o in objects if o["kind"] == "InferenceService" and o["metadata"]["namespace"] == namespace]
-    consumers = {
-        "detect": ("hub-ran-anomaly-detector", "DETECT_INFERENCE_URL"),
-        "classify": ("hub-ran-rca-service", "CLASSIFY_INFERENCE_URL"),
+    for task, predictor, component in (
+        ("detect", "ran-ml-service", "ran-anomaly-detector"),
+        ("classify", "ran-rca-ml-service", "ran-rca-service"),
+    ):
+        deployment = f"hub-{component}"
+        url = f"http://{predictor}-predictor.{model_namespace}.svc.cluster.local:8080/v1/{task}"
+        assert env(deployment)[f"{task.upper()}_INFERENCE_URL"] == url
+        assert resources["Deployment", namespace, deployment]["spec"]["template"]["metadata"]["labels"][
+            "app.kubernetes.io/component"
+        ] == component
+    check_seat_access(objects, namespace, resources)
+    return len(resources)
+
+
+def check_shared_predictors(objects, guid, seats):
+    namespace = f"adnr-{guid}-models"
+    hub_namespaces = [f"adnr-{guid}-{seat}" for seat in seats]
+    expected_namespaces = {namespace, *hub_namespaces, *(f"{hub}-edge" for hub in hub_namespaces)}
+    assert {o["metadata"]["name"] for o in objects if o["kind"] == "Namespace"} == expected_namespaces
+    model_objects = [o for o in objects if o["metadata"].get("namespace") == namespace]
+    assert sorted(o["kind"] for o in model_objects) == ["InferenceService", "InferenceService", "NetworkPolicy"]
+    [policy] = [o for o in model_objects if o["kind"] == "NetworkPolicy"]
+    assert policy["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"] == "-1"
+    assert policy["spec"] == {
+        "podSelector": {},
+        "policyTypes": ["Ingress"],
+        "ingress": [{
+            "from": [{
+                "namespaceSelector": {"matchExpressions": [{
+                    "key": "kubernetes.io/metadata.name", "operator": "In", "values": hub_namespaces,
+                }]},
+                "podSelector": {"matchExpressions": [{
+                    "key": "app.kubernetes.io/component", "operator": "In",
+                    "values": ["ran-anomaly-detector", "ran-rca-service"],
+                }]},
+            }],
+            "ports": [{"protocol": "TCP", "port": 8080}],
+        }],
     }
-    tasks = set()
-    for obj in predictors:
+    predictors = {o["metadata"]["name"]: o for o in objects if o["kind"] == "InferenceService"}
+    tasks = {"ran-ml-service": "detect", "ran-rca-ml-service": "classify"}
+    assert set(predictors) == set(tasks)
+    for name, task in tasks.items():
+        obj = predictors[name]
+        assert obj["metadata"]["namespace"] == namespace
+        assert obj["metadata"]["labels"]["networking.kserve.io/visibility"] == "cluster-local"
         container = obj["spec"]["predictor"]["containers"][0]
         assert container["image"] == "quay.io/rh-ai-quickstart/noc-ran-ml-service:0.1.5"
         predictor_env = {e["name"]: e["value"] for e in container["env"]}
-        task = predictor_env["TASK"]
-        tasks.add(task)
+        assert predictor_env["TASK"] == task
         assert len(predictor_env["STORAGE_URI"].split(":")[-1]) == 40
-        name = obj["metadata"]["name"]
-        port = next(p["containerPort"] for p in container["ports"] if p["name"] == "http")
-        deployment, key = consumers[task]
-        assert env(deployment)[key] == f"http://{name}-predictor:{port}/v1/{task}"
-    assert tasks == set(consumers)
-    check_seat_access(objects, namespace, resources)
-    return len(resources)
+        assert {"name": "http", "containerPort": 8080} in container["ports"]
+    assert sum(o["kind"] == "InferenceService" for o in objects) == len(tasks)
+    return namespace
 
 
 def check_ai_bootstrap(objects):
@@ -336,12 +370,11 @@ def check_seat_matrix(fixture, temp):
     and malformed orders are rejected up front rather than half-deployed."""
     totals = {}
     for count in (1, 2, 5, 20, 40):
-        order = {**fixture, "user": {**fixture["user"], "count": count, "prefix": "learner"}}
+        order = {**fixture, "guid": "matrix", "user": {"count": count, "prefix": "learner"}}
         objects = render("field-content", CHART, NAMESPACE, write_values(temp / f"matrix-{count}.yaml", order))
         inv.unique_resources(objects)
         inv.valid_names(objects)
-        names = {o["metadata"]["name"] for o in objects if o["kind"] == "Namespace"}
-        assert names == {f"adnr-demo-learner{i}{s}" for i in range(1, count + 1) for s in ("", "-edge")}, count
+        check_shared_predictors(objects, order["guid"], [f"learner{i}" for i in range(1, count + 1)])
         apps = [o for o in objects if o["kind"] == "Application"]
         assert len(apps) == 4 * count, (count, len(apps))
         totals[count] = len(objects)
@@ -424,8 +457,8 @@ def main(temp):
     for objects, seats in cases:
         check_ai_bootstrap(objects)
         check_aap_order(objects, fixture, seats)
+        model_namespace = check_shared_predictors(objects, fixture["guid"], seats)
         expected_owners = {f"adnr-demo-{user}{suffix}": user for user in seats for suffix in ("", "-edge")}
-        assert {o["metadata"]["name"] for o in objects if o["kind"] == "Namespace"} == set(expected_owners)
         learner_bindings = {o["metadata"]["namespace"]: [s["name"] for s in o["subjects"]]
                             for o in objects if o["kind"] == "RoleBinding" and o["metadata"]["name"] == "learner-view"}
         assert learner_bindings == {ns: [user] for ns, user in expected_owners.items()}
@@ -433,7 +466,7 @@ def main(temp):
                 if o["kind"] == "Secret" and o["metadata"]["name"] == "adnr-maas"] == [f"adnr-demo-{user}" for user in seats]
         for username in seats:
             ns = f"adnr-demo-{username}"
-            count = check_seat(objects, ns, "adnr-maas", temp, charts, fixture["litemaas"]["apiKey"])
+            count = check_seat(objects, ns, model_namespace, "adnr-maas", temp, charts, fixture["litemaas"]["apiKey"])
             assert count <= SEAT_OBJECT_BUDGET, f"{ns}: {count} child objects exceed the per-seat budget {SEAT_OBJECT_BUDGET}"
             print(f"{ns}: {count} child resources")
     check_seat_matrix(fixture, temp)

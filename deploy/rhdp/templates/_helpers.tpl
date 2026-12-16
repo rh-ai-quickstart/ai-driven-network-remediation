@@ -18,3 +18,7 @@ An explicit multi_user.users list, when provided, is left untouched.
 {{-   $_ := set .Values.multi_user "users" $users -}}
 {{- end -}}
 {{- end -}}
+
+{{- define "adnr.modelNamespace" -}}
+{{- printf "adnr-%s-models" .Values.guid -}}
+{{- end -}}

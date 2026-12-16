@@ -1,6 +1,7 @@
 {{- $registry := .Values.images.registry -}}
 {{- $tag := .Values.images.tag -}}
 {{- $model := printf "adnr-llm/%s" .Values.litemaas.model -}}
+{{- $modelNamespace := include "adnr.modelNamespace" . -}}
 image:
   registry: {{ $registry }}
   tag: {{ $tag | quote }}
@@ -105,10 +106,10 @@ telco:
   ranAnomalyDetector:
     env:
       # Headless predictor Services resolve directly to the pod's listening port.
-      detectInferenceUrl: http://ran-ml-service-predictor:8080/v1/detect
+      detectInferenceUrl: http://ran-ml-service-predictor.{{ $modelNamespace }}.svc.cluster.local:8080/v1/detect
   ranRcaService:
     env:
-      classifyInferenceUrl: http://ran-rca-ml-service-predictor:8080/v1/classify
+      classifyInferenceUrl: http://ran-rca-ml-service-predictor.{{ $modelNamespace }}.svc.cluster.local:8080/v1/classify
       graniteModelName: {{ $model | quote }}
   ranChatbotService:
     env:
