@@ -1,0 +1,28 @@
+= Module 6: Observe normal RAN traffic
+:toc: macro
+:toclevels: 1
+
+Send a sample of normal radio measurements to see where the workflow stops when the anomaly detector classifies the sample as normal.
+
+Estimated time: 5 minutes.
+
+== Learning objective
+
+* Verify that normal traffic produces no matching anomaly card or remediation job.
+
+== Trigger normal traffic
+
+. In the RAN dashboard's *Anomaly List*, go to *Demo Mode* and click *Normal Traffic (No Anomaly)* once. Record the ID next to *Incident* and note the time when the trigger result appears.
++
+.Example normal traffic trigger.
+image::ran-normal-traffic-trigger.png[Demo Mode confirmation showing the normal_traffic scenario and its incident ID,link=self,window=blank]
++
+Demo Mode shows the same confirmation for every sample. If the detector classifies this sample as normal, the workflow stops before root-cause analysis and skips the anomaly card mentioned in the confirmation.
+. Watch *Recent Anomalies* for one minute for that exact ID. Earlier fault cards can still be visible.
+. In the Showroom *AAP* tab, open *Automation Execution → Jobs*. If any jobs started during that minute, check their variables for your sample's `incident_id`.
+
+=== Verify
+
+Seeing no matching anomaly card or AAP job during that minute is consistent with a sample that stopped at detection. If a match appears or the dashboard reports a dependency warning, record the incident ID and what you observed. See xref:08-ran-workflow.adoc#_troubleshooting[RAN troubleshooting].
+
+Continue to xref:10-conclusion.adoc[the workshop conclusion].

@@ -1,4 +1,4 @@
-= Module 1: Follow the Network happy path
+= Module 1: Follow the Network remediation workflow
 :toc: macro
 :toclevels: 1
 include::partial$seat-namespaces.adoc[]

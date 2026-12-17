@@ -59,4 +59,4 @@ You can explain why the agent escalated and match the ticket number in the logs 
 * If *SNOW* shows `n/a`, look for `ServiceNow escalation failed` in the logs. Check *MCP ServiceNow* and *ServiceNow* in the dashboard's *Integration Status Matrix*.
 * If the card has an *AAP Job* ID, open *Automation Execution → Jobs* in the Showroom *AAP* tab and check whether the job failed or timed out.
 
-Continue to xref:08-ran-workflow.adoc[follow the RAN workflow].
+Continue to xref:08-ran-workflow.adoc[Module 4: Follow the RAN remediation workflow].

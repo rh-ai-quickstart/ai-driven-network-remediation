@@ -1,9 +1,9 @@
-= Module 4: Follow the RAN workflow
+= Module 4: Follow the RAN remediation workflow
 :toc: macro
 :toclevels: 1
 include::partial$seat-namespaces.adoc[]
 
-Follow a sample of radio performance measurements from a suspected antenna fault to an Ansible Automation Platform (AAP) job. The job updates the lab's radio access network (RAN) simulator.
+Follow a sample of gradually increasing radio traffic from anomaly detection to an Ansible Automation Platform (AAP) job. The job records a load-balancing action in the lab's radio access network (RAN) simulator.
 
 Estimated time: 15 minutes.
 
@@ -14,34 +14,36 @@ Estimated time: 15 minutes.
 
 == How the RAN workflow works
 
-The first Mantis model checks whether the radio measurements are unusual. If it detects an anomaly, a second Mantis model predicts the type of fault. A language model uses reference documents to explain the predicted fault and suggest a fix. The workflow uses the fault category to select an existing AAP job template.
+The first Mantis model checks whether the radio measurements are unusual. If it detects an anomaly, a second Mantis model predicts the type of fault. A large language model (LLM) uses RAN reference documents to explain the prediction and suggest a fix. The remediation service uses the fault category and classification confidence to choose between an AAP job and a ServiceNow escalation.
 
 [mermaid,width=100%]
 ....
 flowchart TB
   input["Sample radio measurements"] --> kafka["Kafka"]
-  kafka --> anomaly{"Unusual measurements?"}
+  kafka --> anomaly{"Mantis anomaly detection"}
   anomaly -->|Normal| stop["Stop at detection"]
-  anomaly -->|Anomaly| rca["Predict the fault category"]
-  rca -->|Category available| explanation["Try to explain the fault"]
+  anomaly -->|Anomalous| rca["Mantis predicts the fault category"]
   rca -->|Prediction fails| error["Show a classification error"]
-  explanation --> mapping["Select an AAP template by fault category"]
-  mapping --> job["Run the AAP job against the simulator"]
-  job --> result["Show the job outcome on the incident card"]
+  rca -->|Category available| decision{"Check category and RCA confidence"}
+  rca -.-> explanation["LLM explains the prediction"]
+  explanation -.-> result["Show the outcome on the incident card"]
+  decision -->|Gradual congestion with sufficient confidence| job["Run ran-load-balance in AAP"]
+  job --> simulator["Record the action in the RAN simulator"]
+  simulator --> result
+  decision -->|Manual category or low confidence| ticket["Escalate to ServiceNow"]
+  ticket --> result
 ....
 
-== Exercise 1: Trigger an antenna fault
+== Exercise 1: Trigger gradual congestion
 
-This sample represents a radio cell with an antenna problem. The lab simulates a repair by updating `adnr-ran-state`, a Kubernetes ConfigMap in your edge namespace. The ConfigMap stores the simulator's state as named values you can inspect in OpenShift.
-
-If the model predicts *Antenna Failure*, AAP runs a playbook through the `ran-cell-recovery` job template. The playbook marks the simulated cell as `healthy` and records the incident ID and recovery action in the ConfigMap.
+This sample represents a radio cell getting busier over time. A sufficiently confident *High Network Congestion (Gradual Buildup)* prediction maps to the `ran-load-balance` job template.
 
 . In Showroom's *Dashboard* tab, select *Telco ORAN* to open the RAN dashboard.
-. In *Anomaly List*, go to *Demo Mode* and click *Antenna Failure* once.
+. In *Anomaly List*, go to *Demo Mode* and click *High Network Congestion (Gradual Buildup)* once.
 . Record the ID next to *Incident* in the trigger result.
 +
-.Example antenna failure trigger.
-image::ran-antenna-trigger.png[Antenna failure demo trigger showing the incident ID and Kafka offset,link=self,window=blank]
+.Example gradual congestion trigger.
+image::ran-congestion-trigger.png[Gradual congestion demo trigger showing the incident ID and Kafka offset,link=self,window=blank]
 +
 . Find the card with that ID under *Recent Anomalies*. It can appear before the AAP job finishes.
 
@@ -49,19 +51,19 @@ image::ran-antenna-trigger.png[Antenna failure demo trigger showing the incident
 
 The trigger result and anomaly card show the same incident ID. If the card is missing, see <<_troubleshooting>>.
 
-== Exercise 2: Read the diagnosis and check the repair
+== Exercise 2: Verify the AAP job and simulator update
 
-. Read the matching card. *Anomaly detection confidence* shows how sure the first model is that the measurements are unusual. *Mantis RCA* names the predicted fault, and *RCA confidence* shows how sure the second model is about that prediction. Read *LLM Explanation* and *Recommended Fix* for the reasoning and suggested action. For example, the card below points to weak signal strength.
+. Read the matching card. *Anomaly detection confidence* shows how sure the first model is that the measurements are unusual. *Mantis RCA* names the predicted fault, and *RCA confidence* shows how sure the second model is about that prediction. Read *LLM Explanation* and *Recommended Fix* for the reasoning and suggested action.
 +
 To try *RAN Chat*, ask `Explain incident YOUR-INCIDENT-ID and its recommended fix` using your ID. Check the ID on the *Latest anomaly* line under *Summary* before comparing the answer to the card.
 +
-. Wait for the job result on the incident card. The expected badge is *Remediated*, with `ran-cell-recovery` under *Job*. Record the *Job ID*. For any other result, see <<_troubleshooting>>.
+. Wait for the job result on the incident card. The expected badge is *Remediated*, with `ran-load-balance` under *Job*. Record the *Job ID*. For any other result, see <<_troubleshooting>>.
 +
-.Example antenna failure incident with a successful AAP job.
-image::ran-antenna-incident.png[Antenna failure incident card showing the Remediated badge and a successful ran-cell-recovery job,link=self,window=blank]
+.Example gradual congestion incident with a successful AAP job.
+image::ran-congestion-incident.png[Gradual congestion incident card showing the Remediated badge and a successful ran-load-balance job,link=self,window=blank]
 +
 . Open *Automation Execution → Jobs* in the Showroom *AAP* tab and look up the job by ID. Check its status and task output for the simulator update.
-. After a successful job, open *Workloads → ConfigMaps → adnr-ran-state* in `{edge_namespace}` in OpenShift. On the *YAML* tab, check the values under `data`. For the expected antenna recovery, `status` is `healthy`, `incident_id` matches your run, and `last_action` is `ran-cell-recovery`.
+. After a successful job, open *Workloads → ConfigMaps → adnr-ran-state* in `{edge_namespace}` in OpenShift. On the *YAML* tab, check that `status` is `healthy`, `last_action` is `ran-load-balance`, and `incident_id` matches your run.
 
 === Verify
 
@@ -72,6 +74,7 @@ The AAP job succeeded and the simulator records the same incident ID and action 
 * If the card or job result is still missing after a couple of minutes, check the dashboard for dependency warnings and share the incident ID and any error with your facilitator.
 * If the card shows `rca_classification`, the second model was unable to name a fault. If it shows `rca_explanation`, the written explanation is unavailable. A fault with a category can still launch an AAP job.
 * If *Job* shows a different template, check *Mantis RCA* for the fault category that led to it.
+* If the card shows *Escalated*, read *Escalation reason* and record the ticket number if one is available.
 * If the card shows *Remediation failed*, use the *Job ID* if one appears to check the AAP job output.
 
-Continue to xref:09-ran-scenarios.adoc[compare congestion and normal traffic].
+Continue to xref:09-ran-scenarios.adoc[Module 5: Escalate an antenna failure].

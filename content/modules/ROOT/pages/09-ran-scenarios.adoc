@@ -1,45 +1,34 @@
-= Module 5: Compare congestion and normal traffic
+= Module 5: Escalate an antenna failure
 :toc: macro
 :toclevels: 1
 
-Send two radio samples and compare what appears on the dashboard. One shows traffic building up, and the other represents normal radio activity.
+Follow an antenna fault from diagnosis to a mock ServiceNow ticket. The workflow escalates the incident for physical inspection or repair.
 
 Estimated time: 10 minutes.
 
 == Learning objectives
 
-* Match a congestion diagnosis to its AAP job template.
-* Check which dashboard and AAP results are visible for a normal sample.
+* Identify a fault that needs manual intervention.
+* Read the escalation reason and confirm that the workflow created a ServiceNow ticket.
 
-== Exercise 1: Trigger a congestion sample
+== Trigger an antenna failure
 
-This sample represents a radio cell getting busier over time. If the model predicts gradual congestion, the workflow selects `ran-load-balance` to record a load-balancing action in the simulator.
-
-. In the RAN dashboard's *Anomaly List*, go to *Demo Mode* and click *High Network Congestion (Gradual Buildup)* once. Record the ID next to *Incident*.
+. In the RAN dashboard's *Anomaly List*, go to *Demo Mode* and click *Antenna Failure* once.
+. Record the ID next to *Incident* in the trigger result.
 +
-.Example congestion trigger.
-image::ran-congestion-trigger.png[Gradual congestion demo trigger showing the incident ID and Kafka offset,link=self,window=blank]
+.Example antenna failure trigger.
+image::ran-antenna-trigger.png[Antenna failure demo trigger showing the incident ID and Kafka offset,link=self,window=blank]
 +
-. Find the card with that ID under *Recent Anomalies*. Check *Mantis RCA* for the predicted fault and read *Recommended Fix* to see what the language model suggests for congestion.
-. Wait for the job result on the incident card. The expected badge is *Remediated*, with `ran-load-balance` under *Job*. Record the outcome. For a different or missing result, see xref:08-ran-workflow.adoc#_troubleshooting[RAN troubleshooting].
+. Find the card with that ID under *Recent Anomalies*. Confirm that *Mantis RCA* shows *Antenna Failure*. Read *LLM Explanation* and *Recommended Fix* for the evidence and suggested follow-up.
+. Wait for the *Escalated* badge. Check that *Escalation reason* says `manual category` and record the *ServiceNow ticket* number.
 +
-.Example congestion incident with a successful AAP job.
-image::ran-congestion-incident.png[Gradual congestion incident card showing the Remediated badge and a successful ran-load-balance job,link=self,window=blank]
+.Example antenna failure escalated to ServiceNow.
+image::ran-antenna-incident.png[Antenna failure incident card showing the Escalated badge, manual category reason, and a ServiceNow ticket number,link=self,window=blank]
 
 === Verify
 
-The predicted congestion fault maps to `ran-load-balance`. If your run took a different path, record the diagnosis and job outcome shown.
+The incident card shows your incident ID and a ServiceNow ticket number. The *manual category* reason means the workflow handed off the physical repair and skipped AAP.
 
-== Exercise 2: Observe normal traffic
+If the card shows `low confidence`, the workflow escalated for diagnosis review. If the card or ticket number is missing, record the incident ID and any warning shown, then see xref:08-ran-workflow.adoc#_troubleshooting[RAN troubleshooting].
 
-The normal sample is expected to stop at the first model's detection step. The dashboard shows detected anomalies, so use a one-minute observation to check for activity tied to your sample.
-
-. After recording the congestion result, click *Normal Traffic (No Anomaly)* once in *Demo Mode*. Record the ID next to *Incident* and note the time when the trigger result appears.
-. Watch *Recent Anomalies* for one minute for that exact ID. Earlier fault cards can still be visible.
-. In the Showroom *AAP* tab, open *Automation Execution → Jobs*. If any jobs started during that minute, check their variables for your sample's `incident_id`. Record what you observed, along with any dashboard dependency warning.
-
-=== Verify
-
-Seeing no matching card or job during that minute is consistent with normal traffic. If a match appears, record what the card or job shows. If a dependency warning interrupts the check, note the incident ID and see xref:08-ran-workflow.adoc#_troubleshooting[RAN troubleshooting].
-
-Continue to xref:10-conclusion.adoc[the workshop conclusion].
+Continue to xref:10-ran-normal-traffic.adoc[Module 6: Observe normal RAN traffic].
