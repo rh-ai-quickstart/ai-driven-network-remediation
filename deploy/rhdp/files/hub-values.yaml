@@ -9,6 +9,8 @@ image:
 global:
   frontendAuth:
     enabled: true
+    oauthClients:
+      {{- include "adnr.dashboardOAuthClients" (dict "hub" .hub "domain" .Values.deployer.domain) | fromJson | toYaml | nindent 6 }}
   aapMock:
     enabled: false
   servicenow:

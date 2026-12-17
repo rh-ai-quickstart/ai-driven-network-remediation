@@ -22,3 +22,13 @@ An explicit multi_user.users list, when provided, is left untouched.
 {{- define "adnr.modelNamespace" -}}
 {{- printf "adnr-%s-models" .Values.guid -}}
 {{- end -}}
+
+{{- define "adnr.dashboardOAuthClients" -}}
+{{- $clients := dict -}}
+{{- range $component := list "frontend" "ran-frontend" -}}
+{{-   $route := printf "hub-%s" $component -}}
+{{-   $client := printf "%s-%s" $route $.hub -}}
+{{-   $_ := set $clients $component (dict "id" $client "host" (printf "%s.%s" $client $.domain) "secretName" (printf "%s-oauth-client" $route)) -}}
+{{- end -}}
+{{- toJson $clients -}}
+{{- end -}}

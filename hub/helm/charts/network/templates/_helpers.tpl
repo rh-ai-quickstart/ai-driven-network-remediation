@@ -49,21 +49,31 @@ metadata:
   labels:
     {{- include "network.labels" $ctx | nindent 4 }}
     app.kubernetes.io/component: {{ $component }}
+  {{- if not (index ($ctx.Values.global.frontendAuth.oauthClients | default dict) $component) }}
   annotations:
     serviceaccounts.openshift.io/oauth-redirectreference.primary: {{ printf "{\"kind\":\"OAuthRedirectReference\",\"apiVersion\":\"v1\",\"reference\":{\"kind\":\"Route\",\"name\":\"%s\"}}" $name | quote }}
+  {{- end }}
 {{- end }}
 
 {{- define "network.oauthProxyContainer" -}}
 {{- $component := .component }}
 {{- $ctx := .context }}
 {{- $name := printf "%s-%s" (include "network.fullname" $ctx) $component }}
+{{- $client := index ($ctx.Values.global.frontendAuth.oauthClients | default dict) $component }}
 - name: oauth-proxy
   image: {{ $ctx.Values.global.frontendAuth.image }}
   args:
     - --http-address=0.0.0.0:8888
     - --https-address=
     - --provider=openshift
+    {{- with $client }}
+    - --client-id={{ .id }}
+    - --client-secret-file=/var/run/secrets/dashboard-oauth/client-secret
+    - --proxy-prefix=/oauth
+    - --redirect-url=https://{{ .host }}/oauth/callback
+    {{- else }}
     - --openshift-service-account={{ $name }}
+    {{- end }}
     - --upstream=http://localhost:8080
     - --cookie-secret=$(COOKIE_SECRET)
     - {{ printf "--openshift-sar={\"resource\":\"namespaces\",\"verb\":\"get\",\"resourceName\":\"%s\"}" $ctx.Release.Namespace | quote }}
@@ -74,6 +84,10 @@ metadata:
         secretKeyRef:
           name: {{ $name }}-oauth
           key: cookie-secret
+  {{- if $client }}
+  volumeMounts:
+    - {name: dashboard-oauth, mountPath: /var/run/secrets/dashboard-oauth, readOnly: true}
+  {{- end }}
   ports:
     - name: public
       containerPort: 8888
