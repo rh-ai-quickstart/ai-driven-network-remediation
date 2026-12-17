@@ -19,18 +19,16 @@ The first Mantis model checks whether the radio measurements are unusual. If it 
 [mermaid,width=100%]
 ....
 flowchart TB
-  input["Sample radio measurements"] --> kafka["Kafka"]
-  kafka --> anomaly{"Mantis anomaly detection"}
-  anomaly -->|Normal| stop["Stop at detection"]
-  anomaly -->|Anomalous| rca["Mantis predicts the fault category"]
+  input["Radio measurements arrive through Kafka"] --> anomaly{"Mantis detects an anomaly?"}
+  anomaly -->|No| stop["Stop at detection"]
+  anomaly -->|Yes| rca["Mantis predicts the fault category"]
   rca -->|Prediction fails| error["Show a classification error"]
-  rca -->|Category available| decision{"Check category and RCA confidence"}
-  rca -.-> explanation["LLM explains the prediction"]
-  explanation -.-> result["Show the outcome on the incident card"]
-  decision -->|Gradual congestion with sufficient confidence| job["Run ran-load-balance in AAP"]
-  job --> simulator["Record the action in the RAN simulator"]
-  simulator --> result
-  decision -->|Manual category or low confidence| ticket["Escalate to ServiceNow"]
+  rca -->|Category available| explanation["Try to explain the prediction with the LLM"]
+  explanation --> decision{"Mapped AAP job and sufficient RCA confidence?"}
+  decision -->|Yes| job["Run the AAP job against the simulator"]
+  decision -->|No| ticket["Escalate to ServiceNow"]
+  job -->|Success| result["Show the outcome on the incident card"]
+  job -->|Job fails after launch| ticket
   ticket --> result
 ....
 

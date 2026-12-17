@@ -21,20 +21,16 @@ If the agent can't identify a safe fix or the automation fails, it opens a mock 
 [mermaid,width=100%]
 ....
 flowchart TB
-  alert["Workload alert"] --> kafka["Kafka"]
-  kafka --> investigate["Investigate Kubernetes<br/>through MCP tools"]
-  investigate --> retrieval["Retrieve relevant runbooks"]
-  retrieval --> diagnosis["LLM diagnosis"]
-  diagnosis --> decision{"Response decision"}
-  decision -->|Matching playbook| job["Run AAP job"]
-  decision -->|New corrective action| generate["Lightspeed generation,<br/>validation and publication"]
-  generate -->|Ready to execute| job
-  decision -->|Human investigation needed| escalate["ServiceNow escalation"]
-  generate -->|Failure| escalate
-  job -->|Failure| escalate
-  job -->|Success| audit["Record outcome in Kafka"]
-  escalate --> audit
-  audit --> dashboard["Show outcome in<br/>Network dashboard"]
+  alert["Workload alert arrives through Kafka"] --> investigate["Check OpenShift and retrieve runbooks"]
+  investigate --> diagnosis{"LLM diagnosis"}
+  diagnosis -->|Existing playbook fits| job["Run the AAP job"]
+  diagnosis -->|New playbook needed| generate["Generate with Lightspeed and validate the playbook"]
+  diagnosis -->|Manual review needed| ticket["Escalate to ServiceNow"]
+  generate -->|Ready to run| job
+  generate -->|Preparation fails| ticket
+  job -->|Success| result["Show the outcome on the incident card"]
+  job -->|AAP fails| ticket
+  ticket --> result
 ....
 
 == Exercise 1: Trigger and identify an incident
