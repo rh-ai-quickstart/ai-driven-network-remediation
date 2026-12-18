@@ -46,7 +46,7 @@ ifdef::aap_console_url[]
 If the tab does not load, open the link:{aap_console_url}[AAP console^] in your browser.
 endif::[]
 +
-The quickstart comes with sample remediation playbooks and AAP job templates to run them. After signing in, open *Automation Execution → Templates* and look for `restart-nginx` and `ran-cell-recovery`. The incident workflows launch jobs from these templates in the exercises.
+The quickstart comes with sample remediation playbooks and AAP job templates to run them. After signing in, open *Automation Execution → Templates* and look for `restart-nginx` and `ran-load-balance`. The incident workflows launch jobs from these templates in the exercises.
 . Return to Showroom and refresh the page. Open the *Dashboard* tab and confirm that both the Network and RAN dashboards load.
 
 == Explore the dashboards
@@ -68,7 +68,7 @@ image::network-integration-matrix.png[Network Operations Command Center with inc
 
 The RAN dashboard (*Telco ORAN* tab) is where you investigate incidents in the edge site's simulated radio access network and follow their resolution.
 
-*Demo Mode* sends sample radio measurements. *Recent Anomalies* shows detected faults, diagnoses, and automation results. *RAN Chat* answers questions about those incidents.
+*Demo Mode* sends sample radio measurements. *Recent Anomalies* shows detected faults, diagnoses, job results, and escalation tickets. *RAN Chat* answers questions about those incidents.
 
 .RAN Dashboard
 image::ran-dashboard.png["RAN Anomaly Command Center showing Demo Mode, Recent Anomalies, and RAN Chat",link=self,window=blank]
@@ -90,4 +90,4 @@ Open a pod whose name starts with `hub-agent-service-` and select *Logs*.
 
 If you get an authentication loop, a forbidden response in your project, or an app that will not load, share the URL, namespace, and error with your facilitator.
 
-Continue to xref:05-network-crashloop.adoc[Module 1: Follow the Network happy path].
+Continue to xref:05-network-crashloop.adoc[Module 1: Follow the Network remediation workflow].

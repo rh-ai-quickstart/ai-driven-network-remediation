@@ -4,12 +4,12 @@ Two workflows turn operational signals into a diagnosis and a response.
 Network investigates OpenShift workload alerts; radio access network (RAN) processing detects and classifies unusual radio performance measurements.
 They share supporting services and have linked dashboards, while processing their incidents independently.
 
-image::incident-response.svg[Network and RAN workflows sharing model and reference services with AAP remediation and Network ServiceNow escalation,link=self,window=blank,width=1000]
+image::incident-response.svg[Network and RAN workflows sharing LLM and reference services with AAP remediation and ServiceNow escalation,link=self,window=blank,width=1000]
 
 == Network: investigate, decide, and respond
 
 A controlled alert enters Kafka and starts the Network agent.
-The agent gathers current Kubernetes observations through Model Context Protocol (MCP) tools, retrieves relevant runbooks, and uses the language model to assess the cause and a suitable response.
+The agent gathers current Kubernetes observations through Model Context Protocol (MCP) tools, retrieves relevant runbooks, and uses a large language model (LLM) to assess the cause and a suitable response.
 
 The decision can follow one of three paths:
 
@@ -26,11 +26,10 @@ A controlled key performance indicator (KPI) window enters Kafka.
 The anomaly predictor decides whether it is unusual.
 Normal results stop at detection; anomalous results continue to the root-cause analysis (RCA) predictor, which assigns a fault category.
 
-Retrieved RAN documentation and the Models-as-a-Service (MaaS) language model supply an explanation and recommended fix.
-The remediation service maps the predictor's category to an existing AAP template and executes it against the lab's RAN simulator.
-The language model does not choose the category or template, and this workflow has no Lightspeed or ServiceNow branch.
+The LLM uses retrieved RAN documentation to explain the predicted fault and recommend a fix.
+The remediation service uses the predicted category and RCA confidence to choose a response. It runs a mapped AAP template against the lab's RAN simulator or escalates to the mock ServiceNow instance for human review.
 
-The RAN dashboard brings together the prediction, explanation, and automation result for each incident.
+The RAN dashboard shows the prediction, explanation, and available job or ticket details for each incident.
 
 == Components and their roles
 
@@ -45,8 +44,8 @@ Use this table as a reference during the exercises.
 |The agent investigates alerts and chooses a response. MCP tools obtain current Kubernetes observations and provide access to automation and ticketing.
 |Mantis predictors
 |Two CPU-based predictors perform separate tasks: anomaly detection identifies unusual measurement windows; RCA assigns a fault category.
-|Llama Stack and MaaS
-|Llama Stack connects services to the language model through MaaS, document retrieval, and the Network workflow's tools. The language model supports Network diagnosis and explains RAN predictions.
+|Llama Stack and LLM
+|Llama Stack provides access to the LLM, document retrieval, and the Network workflow's tools. The LLM supports Network diagnosis and explains RAN predictions.
 |Document ingestion, object storage, and pgvector
 |Ingestion prepares Network runbooks and RAN reference documents from object storage for retrieval-augmented generation (RAG). Separate collections in PostgreSQL/pgvector provide relevant passages for each workflow.
 |Ansible Automation Platform (AAP)
@@ -54,7 +53,7 @@ Use this table as a reference during the exercises.
 |Red Hat Ansible Lightspeed and Gitea
 |Lightspeed generates a playbook for a selected Network corrective action. The agent validates the playbook, stores it in Gitea, synchronizes the AAP project, and launches its job.
 |ServiceNow mock
-|Stores Network escalation tickets for human review. RAN does not use this ticketing path.
+|Stores Network and RAN escalation tickets for human review.
 |Network and RAN dashboards
 |Show each workflow's incidents and results and provide chat. Navigation links connect the dashboards; their incident lists remain separate.
 |===
