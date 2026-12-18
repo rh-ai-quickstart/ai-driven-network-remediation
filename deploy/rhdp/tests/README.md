@@ -12,6 +12,7 @@ tests/
     check_objects.py the same checks on a `kubectl get -o yaml` dump
   unit/         one file per piece of product code
     test_aap.py        AAP provisioner (deploy/rhdp/files/aap)
+    test_dashboard_oauth.py  Dashboard OAuth clients and credential retries
     test_enable_ai.py  OpenShift AI enablement hook
     test_playbooks.py  Ansible playbooks (needs ansible-playbook; uv provides it)
     test_showroom.py   Showroom guide contract (content/, site.yml, ui-config.yml)
@@ -43,6 +44,8 @@ The order fixture is `deploy/rhdp/pilot.example.yaml`. Tests read it and never e
 | #244 apiToken `bad substitution` | `verify_rhdp.py::check_model_probe` runs the real `wait-for-models` script |
 | Multi-seat MaaS key reuse | `verify_rhdp.py`: one `adnr-maas` Secret per seat |
 | Seat-scoped AAP execution environment | `unit/test_aap.py` |
+| Dashboard OAuth registration per seat | `unit/test_dashboard_oauth.py`, `verify_rhdp.py::check_dashboard_oauth` |
+| Pinned dashboard Route hostnames | `verify_rhdp.py` accepts a 63-character RAN label and rejects 64 during the parent chart render |
 | Fixtures pointing at a personal fork | `unit/test_invariants.py::NoForkReferences` |
 
 A new `fix(rhdp)` should add or extend a check here and a row in this table.

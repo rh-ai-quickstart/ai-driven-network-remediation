@@ -1,4 +1,5 @@
 {{- if .Values.ranFrontend.enabled }}
+{{- $client := index (.Values.global.frontendAuth.oauthClients | default dict) "ran-frontend" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -54,6 +55,11 @@ spec:
         {{- if .Values.global.frontendAuth.enabled }}
         {{- include "telco.oauthProxyContainer" (dict "component" "ran-frontend" "context" $) | nindent 8 }}
         {{- end }}
+      {{- if and .Values.global.frontendAuth.enabled $client }}
+      volumes:
+        - name: dashboard-oauth
+          secret: {secretName: {{ $client.secretName }}}
+      {{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -90,6 +96,9 @@ metadata:
     {{- include "telco.labels" . | nindent 4 }}
     app.kubernetes.io/component: ran-frontend
 spec:
+  {{- if and .Values.global.frontendAuth.enabled $client }}
+  host: {{ $client.host | quote }}
+  {{- end }}
   to:
     kind: Service
     name: {{ include "telco.fullname" . }}-ran-frontend

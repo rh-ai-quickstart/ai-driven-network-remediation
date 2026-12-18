@@ -70,7 +70,7 @@ def schema_check(objects, temp, label):
     assert result.returncode == 0, f"kubeconform ({label}): {result.stdout}{result.stderr}"
 
 
-def check_seat_access(objects, hub, resources):
+def check_seat_access(objects, hub, resources, dashboards):
     edge = hub + "-edge"
     policies = {(o["metadata"]["namespace"], o["metadata"]["name"]): o["spec"]
                 for o in objects if o["kind"] == "NetworkPolicy"}
@@ -84,11 +84,21 @@ def check_seat_access(objects, hub, resources):
         "ports": [{"protocol": "TCP", "port": 8888}],
     }]
     selector = routes["podSelector"]["matchExpressions"][0]
-    for name in ("hub-frontend", "hub-ran-frontend"):
+    for component, client in dashboards.items():
+        name = f"hub-{component}"
         pod = resources["Deployment", hub, name]["spec"]["template"]
         assert pod["metadata"]["labels"][selector["key"]] in selector["values"]
         assert resources["Service", hub, name]["spec"]["ports"][0]["targetPort"] == 8888
         oauth = next(container for container in pod["spec"]["containers"] if container["name"] == "oauth-proxy")
+        assert resources["Route", hub, name]["spec"]["host"] == client["host"]
+        assert {f"--client-id={client['id']}", f"--redirect-url=https://{client['host']}/oauth/callback",
+                "--proxy-prefix=/oauth", "--client-secret-file=/var/run/secrets/dashboard-oauth/client-secret"} <= set(oauth["args"])
+        assert not any(arg.startswith("--openshift-service-account=") for arg in oauth["args"])
+        assert oauth["volumeMounts"] == [{
+            "name": "dashboard-oauth", "mountPath": "/var/run/secrets/dashboard-oauth", "readOnly": True,
+        }]
+        assert pod["spec"]["volumes"] == [{"name": "dashboard-oauth", "secret": {"secretName": client["secretName"]}}]
+        assert all("volumeMounts" not in container for container in pod["spec"]["containers"] if container["name"] != "oauth-proxy")
         prefix = "--openshift-sar="
         review = next(arg.removeprefix(prefix) for arg in oauth["args"] if arg.startswith(prefix))
         assert json.loads(review) == {"resource": "namespaces", "verb": "get", "resourceName": hub}
@@ -103,7 +113,7 @@ def app_sources(app):
     return spec["sources"] if "sources" in spec else [spec["source"]]
 
 
-def check_seat(objects, namespace, model_namespace, secret_name, temp, charts, api_key):
+def check_seat(objects, namespace, model_namespace, secret_name, temp, charts, api_key, dashboards):
     project = next(o["spec"] for o in objects if o["kind"] == "AppProject" and o["metadata"]["name"] == namespace)
     destinations = {d["namespace"] for d in project["destinations"]}
     assert destinations == {namespace, namespace + "-edge"}
@@ -147,9 +157,11 @@ def check_seat(objects, namespace, model_namespace, secret_name, temp, charts, a
 
     # Generic contract shared with the Kind tier: no cluster needed. The parent chart
     # owns some objects the children consume (ServiceAccounts, adnr-maas), so check
-    # the parent render and this seat's children together.
+    # the parent render and this seat's children together. The OAuth hook supplies
+    # the credential Secrets at runtime from the verified registration plan.
     seat = [o for o in objects if o["metadata"].get("namespace") in (namespace, namespace + "-edge")]
-    inv.check_seat_objects(seat + list(resources.values()))
+    inv.check_seat_objects(seat + list(resources.values()),
+                           external={("Secret", client["secretName"]) for client in dashboards.values()})
     inv.hook_needs(objects + list(resources.values()), "-provision", "gitea-init")
     schema_check(list(resources.values()), temp, namespace + "-children")
     for mcp in ["openshift", "kafka", "aap", "servicenow"]:
@@ -225,7 +237,7 @@ def check_seat(objects, namespace, model_namespace, secret_name, temp, charts, a
         assert resources["Deployment", namespace, deployment]["spec"]["template"]["metadata"]["labels"][
             "app.kubernetes.io/component"
         ] == component
-    check_seat_access(objects, namespace, resources)
+    check_seat_access(objects, namespace, resources, dashboards)
     return len(resources)
 
 
@@ -302,6 +314,45 @@ def check_ai_bootstrap(objects):
             assert wave(obj) > wave(job)
         if obj["kind"] == "InferenceService":
             assert obj["metadata"]["annotations"]["argocd.argoproj.io/sync-options"] == "SkipDryRunOnMissingResource=true"
+
+
+def check_dashboard_oauth(objects, guid, domain, seats):
+    name = f"adnr-{guid}-oauth"
+    expected = {
+        f"adnr-{guid}-{seat}": {
+            component: {
+                "id": f"hub-{component}-adnr-{guid}-{seat}",
+                "host": f"hub-{component}-adnr-{guid}-{seat}.{domain}",
+                "secretName": f"hub-{component}-oauth-client",
+            }
+            for component in ("frontend", "ran-frontend")
+        }
+        for seat in seats
+    }
+    [job] = [o for o in objects if o["kind"] == "Job" and o["metadata"]["name"] == name]
+    annotations = job["metadata"]["annotations"]
+    assert annotations["argocd.argoproj.io/hook"] == "Sync"
+    assert int(annotations["argocd.argoproj.io/sync-wave"]) < min(
+        int(o["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"])
+        for o in objects if o["kind"] == "Application"
+    )
+    pod = job["spec"]["template"]["spec"]
+    assert pod["serviceAccountName"] == name
+    [env] = pod["containers"][0]["env"]
+    assert env["name"] == "DASHBOARD_OAUTH_SEATS"
+    assert json.loads(env["value"]) == expected
+    [role] = [o for o in objects if o["kind"] == "ClusterRole" and o["metadata"]["name"] == name]
+    assert role["rules"] == [
+        {"apiGroups": [""], "resources": ["namespaces"], "resourceNames": sorted(expected), "verbs": ["get"]},
+        {"apiGroups": ["oauth.openshift.io"], "resources": ["oauthclients"], "verbs": ["create"]},
+        {"apiGroups": ["oauth.openshift.io"], "resources": ["oauthclients"], "verbs": ["get"],
+         "resourceNames": [client["id"] for dashboards in expected.values() for client in dashboards.values()]},
+    ]
+    bindings = [o for o in objects if o["kind"] == "RoleBinding" and o["metadata"]["name"] == name]
+    assert {o["metadata"]["namespace"] for o in bindings} == set(expected)
+    assert all(o["subjects"] == [{"kind": "ServiceAccount", "name": name, "namespace": NAMESPACE}] for o in bindings)
+    assert all(o["kind"] != "OAuthClient" for o in objects)
+    return expected
 
 
 def check_model_probe(command, fixture_key):
@@ -406,7 +457,12 @@ def main(temp):
     # Workshop orders can omit the entire multi_user block.
     del fixture["multi_user"]
     one = render("field-content", CHART, NAMESPACE, write_values(temp / "one-seat.yaml", fixture))
+    # With user1, a 35-character GUID puts the RAN Route label at exactly 63.
+    guid = "g" * 35
+    boundary = render("field-content", CHART, NAMESPACE, write_values(temp / "boundary.yaml", {**fixture, "guid": guid}))
+    check_dashboard_oauth(boundary, guid, fixture["deployer"]["domain"], ("user1",))
     for setting, message in [
+        (f"guid={guid}g", f'Dashboard Route label "hub-ran-frontend-adnr-{guid}g-user1" exceeds 63 characters'),
         ("bases.aap=false", "Select the Ansible Automation Platform base workload"),
         ("litemaas.model=wrong-model", "llama-scout-17b"),
     ]:
@@ -458,6 +514,7 @@ def main(temp):
         check_ai_bootstrap(objects)
         check_aap_order(objects, fixture, seats)
         model_namespace = check_shared_predictors(objects, fixture["guid"], seats)
+        dashboards = check_dashboard_oauth(objects, fixture["guid"], fixture["deployer"]["domain"], seats)
         expected_owners = {f"adnr-demo-{user}{suffix}": user for user in seats for suffix in ("", "-edge")}
         learner_bindings = {o["metadata"]["namespace"]: [s["name"] for s in o["subjects"]]
                             for o in objects if o["kind"] == "RoleBinding" and o["metadata"]["name"] == "learner-view"}
@@ -466,7 +523,8 @@ def main(temp):
                 if o["kind"] == "Secret" and o["metadata"]["name"] == "adnr-maas"] == [f"adnr-demo-{user}" for user in seats]
         for username in seats:
             ns = f"adnr-demo-{username}"
-            count = check_seat(objects, ns, model_namespace, "adnr-maas", temp, charts, fixture["litemaas"]["apiKey"])
+            count = check_seat(objects, ns, model_namespace, "adnr-maas", temp, charts, fixture["litemaas"]["apiKey"],
+                               dashboards[ns])
             assert count <= SEAT_OBJECT_BUDGET, f"{ns}: {count} child objects exceed the per-seat budget {SEAT_OBJECT_BUDGET}"
             print(f"{ns}: {count} child resources")
     check_seat_matrix(fixture, temp)
