@@ -215,12 +215,15 @@ TELCO_IMAGES := \
 EDGE_IMAGES := \
 	$(EDGE_FAST_PATH_HEALER_IMG)
 
+CPU_DEMO_IMAGES := $(addprefix $(REGISTRY)/,showcase-client:$(VERSION) showcase-microservice-a:$(VERSION) showcase-microservice-b:$(VERSION))
+
 CORE_BUILD_PUSH_IMAGES := \
 	$(SHARED_IMAGES) \
 	$(if $(filter true,$(ENABLE_AAP_MOCK)),$(AAP_MOCK_IMG)) \
 	$(if $(filter true,$(_servicenow_mock_build_enabled)),$(SERVICENOW_MOCK_IMG)) \
 	$(if $(filter true,$(ENABLE_NETWORK_REMEDIATION)),$(MCP_IMAGES) $(NETWORK_IMAGES) $(EDGE_IMAGES)) \
-	$(if $(filter true,$(ENABLE_TELCO_ORAN)),$(TELCO_IMAGES))
+	$(if $(filter true,$(ENABLE_TELCO_ORAN)),$(TELCO_IMAGES)) \
+	$(if $(filter true,$(ENABLE_CPU_DEMO)),$(CPU_DEMO_IMAGES))
 
 
 .PHONY: version
@@ -880,7 +883,8 @@ build-all-images: build-ingestion-image build-servicenow-mcp-image \
 	$(if $(filter true,$(ENABLE_AAP_MOCK)),build-aap-mock-image) \
 	$(if $(filter true,$(_servicenow_mock_build_enabled)),build-servicenow-mock-image) \
 	$(if $(filter true,$(ENABLE_NETWORK_REMEDIATION)),build-mcp-images build-chatbot-image build-agent-image build-frontend-image build-edge-fast-path-healer-image) \
-	$(if $(filter true,$(ENABLE_TELCO_ORAN)),build-ran-anomaly-image build-ran-rca-image build-ran-chatbot-image build-ran-frontend-image build-ran-remediation-image)
+	$(if $(filter true,$(ENABLE_TELCO_ORAN)),build-ran-anomaly-image build-ran-rca-image build-ran-chatbot-image build-ran-frontend-image build-ran-remediation-image) \
+	$(if $(filter true,$(ENABLE_CPU_DEMO)),cpu-demo-build-images)
 
 .PHONY: build-ingestion-image
 build-ingestion-image:

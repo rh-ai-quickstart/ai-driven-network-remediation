@@ -8,6 +8,7 @@ from .conftest import mcp_call, mcp_list_tools
 
 _aap_mock_disabled = os.environ.get("ENABLE_AAP_MOCK", "true").lower() != "true"
 _skip_mock_only = pytest.mark.skipif(_aap_mock_disabled, reason="requires AAP mock")
+_restart_template = f"{os.environ.get('NAMESPACE', 'hub')}-restart-nginx" if _aap_mock_disabled else "restart-nginx"
 
 EXPECTED_TOOLS = {
     "list_job_templates",
@@ -33,19 +34,21 @@ def test_list_job_templates(mcp_aap_client):
     assert result["success"] is True
     assert result["count"] >= 2
     names = [t["name"] for t in result["job_templates"]]
-    assert "restart-nginx" in names
+    assert _restart_template in names
 
 
 def test_launch_job(mcp_aap_client):
     """Launch the seed template and verify a job_id is returned."""
-    result = mcp_call(
-        mcp_aap_client,
-        "launch_job",
-        {"job_template_name": "restart-nginx"},
-    )
+    arguments = {"job_template_name": _restart_template}
+    if _aap_mock_disabled:
+        arguments["extra_vars"] = {
+            "namespace": os.environ.get("EDGE_NAMESPACE", "dark-noc-edge"),
+            "deployment_name": os.environ.get("DEMO_WORKLOAD", "edge-nginx"),
+        }
+    result = mcp_call(mcp_aap_client, "launch_job", arguments)
     assert result["success"] is True
     assert "job_id" in result
-    assert result["template_name"] == "restart-nginx"
+    assert result["template_name"] == _restart_template
 
 
 @_skip_mock_only
