@@ -457,7 +457,12 @@ def main(temp):
     # Workshop orders can omit the entire multi_user block.
     del fixture["multi_user"]
     one = render("field-content", CHART, NAMESPACE, write_values(temp / "one-seat.yaml", fixture))
+    # With user1, a 35-character GUID puts the RAN Route label at exactly 63.
+    guid = "g" * 35
+    boundary = render("field-content", CHART, NAMESPACE, write_values(temp / "boundary.yaml", {**fixture, "guid": guid}))
+    check_dashboard_oauth(boundary, guid, fixture["deployer"]["domain"], ("user1",))
     for setting, message in [
+        (f"guid={guid}g", f'Dashboard Route label "hub-ran-frontend-adnr-{guid}g-user1" exceeds 63 characters'),
         ("bases.aap=false", "Select the Ansible Automation Platform base workload"),
         ("litemaas.model=wrong-model", "llama-scout-17b"),
     ]:
