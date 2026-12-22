@@ -1,6 +1,7 @@
 """Integration tests verifying noc-aap exposes and executes its MCP tools."""
 
 import os
+import time
 
 import pytest
 
@@ -38,7 +39,7 @@ def test_list_job_templates(mcp_aap_client):
 
 
 def test_launch_job(mcp_aap_client):
-    """Launch the seed template and verify a job_id is returned."""
+    """Launch the seed template and wait for real AAP jobs to succeed."""
     arguments = {"job_template_name": _restart_template}
     if _aap_mock_disabled:
         arguments["extra_vars"] = {
@@ -49,6 +50,21 @@ def test_launch_job(mcp_aap_client):
     assert result["success"] is True
     assert "job_id" in result
     assert result["template_name"] == _restart_template
+    if not _aap_mock_disabled:
+        return
+
+    job_id = result["job_id"]
+    deadline = time.monotonic() + 180
+    while True:
+        job = mcp_call(mcp_aap_client, "get_job_status", {"job_id": job_id})
+        assert job["success"], job
+        status = job["status"]
+        if status == "successful":
+            return
+        assert status in {"new", "pending", "waiting", "running"}, f"AAP job {job_id}: {status}"
+        if time.monotonic() >= deadline:
+            pytest.fail(f"AAP job {job_id} still {status} after 180s")
+        time.sleep(2)
 
 
 @_skip_mock_only
