@@ -86,6 +86,7 @@ class _ServiceCfg:
 
 
 _SERVICES: dict[str, _ServiceCfg] = {
+    "openshift": _ServiceCfg(port=8001, timeout=30),
     "lokistack": _ServiceCfg(port=8002, timeout=30),
     "kafka": _ServiceCfg(port=8003, timeout=60),
     "aap": _ServiceCfg(port=8004, timeout=30),
@@ -160,9 +161,7 @@ def mcp_servicenow_client():
 
 @pytest.fixture(scope="session")
 def mcp_openshift_client():
-    base_url = "http://localhost:8001"
-    _wait_for_service(_ServiceCfg(port=8001, timeout=30), "mcp-noc-openshift")
-    with httpx.Client(base_url=base_url, timeout=30) as client:
+    with _make_client("openshift") as client:
         yield client
 
 

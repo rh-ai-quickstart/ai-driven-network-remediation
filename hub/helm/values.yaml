@@ -70,7 +70,8 @@ llama-stack:
   host: llamastack-service
   port: "8321"
   replicaCount: 1
-  managedByOperator: true
+  managedByOperator: false
+  fullnameOverride: llamastack-service
   network:
     exposeRoute: false
   volumes:
