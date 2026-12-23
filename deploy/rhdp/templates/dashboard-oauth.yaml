@@ -1,0 +1,118 @@
+{{- include "adnr.expandUsers" . -}}
+{{- $name := printf "adnr-%s-oauth" .Values.guid -}}
+{{- $seats := dict -}}
+{{- $clientNames := list -}}
+{{- range .Values.multi_user.users -}}
+{{-   $hub := printf "adnr-%s-%s" $.Values.guid .username -}}
+{{-   $clients := include "adnr.dashboardOAuthClients" (dict "hub" $hub "domain" $.Values.deployer.domain) | fromJson -}}
+{{-   $_ := set $seats $hub $clients -}}
+{{-   range $clients -}}
+{{-     $clientNames = append $clientNames .id -}}
+{{-   end -}}
+{{- end -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    resourceNames: {{ keys $seats | sortAlpha | toJson }}
+    verbs: [get]
+  - apiGroups: [oauth.openshift.io]
+    resources: [oauthclients]
+    verbs: [create]
+  - apiGroups: [oauth.openshift.io]
+    resources: [oauthclients]
+    resourceNames: {{ $clientNames | toJson }}
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $name }}}
+subjects:
+  - {kind: ServiceAccount, name: {{ $name }}, namespace: {{ .Release.Namespace }}}
+{{- range $hub, $clients := $seats }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ $hub }}
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames:
+      {{- range $clients }}
+      - {{ .secretName }}
+      {{- end }}
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ $hub }}
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}}
+subjects:
+  - {kind: ServiceAccount, name: {{ $name }}, namespace: {{ $.Release.Namespace }}}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
+data:
+  api.py: |
+    {{- .Files.Get "files/aap/api.py" | nindent 4 }}
+  dashboard-oauth.py: |
+    {{- .Files.Get "files/dashboard-oauth.py" | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    # Run after the seat namespaces and before wave 1 creates the hub Applications.
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: "0"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+spec:
+  activeDeadlineSeconds: 180
+  backoffLimit: 2
+  template:
+    spec:
+      serviceAccountName: {{ $name }}
+      restartPolicy: Never
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: dashboard-oauth
+          image: registry.access.redhat.com/ubi9/python-312:9.6
+          command: [python3, -Bu, /scripts/dashboard-oauth.py]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          env:
+            - name: DASHBOARD_OAUTH_SEATS
+              value: {{ $seats | toJson | quote }}
+          volumeMounts:
+            - {name: code, mountPath: /scripts, readOnly: true}
+      volumes:
+        - {name: code, configMap: {name: {{ $name }}}}

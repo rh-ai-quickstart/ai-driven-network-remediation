@@ -30,6 +30,7 @@ def plain(path, *args):
 SUITES = [
     ("helm lint", ["helm", "lint", "deploy/rhdp", "-f", FIXTURE]),
     ("unit: enable-ai hook", plain("unit/test_enable_ai.py", "-q")),
+    ("unit: dashboard OAuth provisioner", plain("unit/test_dashboard_oauth.py", "-q")),
     ("unit: AAP provisioner", plain("unit/test_aap.py", "-q")),
     ("unit: invariants + fork guard", plain("unit/test_invariants.py", "-q")),
     ("unit: playbooks", script("unit/test_playbooks.py", "-q")),

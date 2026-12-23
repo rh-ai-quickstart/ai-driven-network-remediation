@@ -103,11 +103,22 @@ python3 "${TESTS}/kind/stub_crds.py" \
 
 log "Apply the parent chart's seat objects (hook Jobs need real operators, so they are skipped)"
 python3 - "${WORK}" <<'PY'
-import sys, yaml
+import json, sys, yaml
 work = sys.argv[1]
-keep = [d for d in yaml.safe_load_all(open(f"{work}/parent.yaml"))
-        if d and (d["kind"] in ("Namespace", "AppProject", "Application")
-                  or (d["kind"] != "Job" and d["metadata"].get("namespace", "").startswith("adnr-")))]
+objects = [d for d in yaml.safe_load_all(open(f"{work}/parent.yaml")) if d]
+keep = [d for d in objects
+        if d["kind"] in ("Namespace", "AppProject", "Application")
+        or (d["kind"] != "Job" and d["metadata"].get("namespace", "").startswith("adnr-"))]
+# Kind skips the registration hook and has no OpenShift OAuth API.
+[oauth] = [d for d in objects if d["kind"] == "Job" and d["metadata"]["name"].endswith("-oauth")]
+[plan] = oauth["spec"]["template"]["spec"]["containers"][0]["env"]
+for namespace, dashboards in json.loads(plan["value"]).items():
+    for client in dashboards.values():
+        keep.append({
+            "apiVersion": "v1", "kind": "Secret",
+            "metadata": {"namespace": namespace, "name": client["secretName"]},
+            "stringData": {"client-secret": "kind-fixture"},
+        })
 yaml.safe_dump_all(keep, open(f"{work}/argo.yaml", "w"))
 print(sum(d["kind"] == "Application" for d in keep), "Applications")
 PY

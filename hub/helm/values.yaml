@@ -25,6 +25,8 @@ global:
   # mandatory-on, not an opt-in toggle defaulting to off.
   frontendAuth:
     enabled: false
+    # RHDP supplies the registered clients and the names of their credential Secrets.
+    oauthClients: {}
     # Deliberately left on :latest rather than pinned, unlike this chart's other
     # images: quay.io/openshift/origin-oauth-proxy tags track OpenShift cluster
     # minor versions (4.17, 4.18, ...), and upstream guidance is to match your
